@@ -1625,7 +1625,7 @@ export default async function SolTrendApp() {
               });
               const punchHtml = r.punchItems.map(function(x) {
                 const overdue = x.dueDate && parseLocalDate(x.dueDate).getTime() < now;
-                return '<div class="text-xs py-1.5 border-t border-slate-700/50 first:border-t-0' + (overdue ? ' text-red-300' : ' text-slate-200') + '">' + x.description + (x.location ? ' <span class="text-slate-400">· ' + x.location + '</span>' : '') + (overdue ? '<span class="block text-red-400">overdue</span>' : '') + '</div>';
+                return '<div class="text-xs py-1.5 border-t border-slate-700/50 first:border-t-0 whitespace-pre-wrap' + (overdue ? ' text-red-300' : ' text-slate-200') + '">' + escapeHtml(x.description) + (x.location ? ' <span class="text-slate-400">· ' + escapeHtml(x.location) + '</span>' : '') + (overdue ? '<span class="block text-red-400">overdue</span>' : '') + '</div>';
               });
               const hasAny = r.rfis.length || r.submittals.length || r.punchItems.length;
               const progressHtml = '<div class="sm:col-span-3 pt-4 border-t border-slate-700/50">' +
@@ -4584,7 +4584,7 @@ export default async function SolTrendApp() {
                   '<div class="item-head">' +
                     '<div class="item-num">' + (p.number || '—') + '</div>' +
                     '<div class="item-title">' +
-                      '<p class="item-desc">' + p.description + '</p>' +
+                      '<p class="item-desc">' + escapeHtml(p.description) + '</p>' +
                       '<div class="item-badges">' + statusBadge(p.status) + priorityBadge(p.priority) + '</div>' +
                     '</div>' +
                   '</div>' +
@@ -4626,7 +4626,7 @@ export default async function SolTrendApp() {
                   .item-head { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
                   .item-num { background: #0f172a; color: white; font-weight: 700; font-size: 12px; padding: 6px 10px; border-radius: 8px; white-space: nowrap; font-family: 'Courier New', monospace; }
                   .item-title { flex: 1; }
-                  .item-desc { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+                  .item-desc { font-size: 14px; font-weight: 600; margin: 0 0 6px; white-space: pre-wrap; }
                   .item-badges { display: flex; gap: 6px; }
                   .badge { padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
                   .item-meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 16px; font-size: 12px; margin-bottom: 8px; padding-top: 4px; }
@@ -7720,7 +7720,7 @@ export default async function SolTrendApp() {
               '<button onclick="submitObservation()" class="w-full py-3 bg-amber-500 hover:bg-amber-400 text-black rounded-xl font-bold">Log Observation</button>' +
             '</div>' +
             '<div class="space-y-2">' + (obs.length > 0 ? obs.map(function(o) {
-              return '<div class="card rounded-xl p-4"><div class="flex items-start justify-between gap-3"><div><p class="text-sm font-medium text-white">' + o.description + '</p><p class="text-xs text-slate-400 capitalize">' + o.category.replace(/_/g, ' ') + (o.location ? ' · ' + o.location : '') + ' · ' + o.reportedBy + ' · ' + formatDate(o.createdAt) + '</p></div><span class="badge-pill ' + (o.type === 'positive' ? 'badge-pass' : 'badge-fail') + ' text-[10px] px-2 py-1 rounded-full flex-shrink-0">' + (o.type === 'positive' ? 'Positive' : 'At-Risk') + '</span></div></div>';
+              return '<div class="card rounded-xl p-4"><div class="flex items-start justify-between gap-3"><div><p class="text-sm font-medium text-white whitespace-pre-wrap">' + escapeHtml(o.description) + '</p><p class="text-xs text-slate-400 capitalize">' + o.category.replace(/_/g, ' ') + (o.location ? ' · ' + o.location : '') + ' · ' + o.reportedBy + ' · ' + formatDate(o.createdAt) + '</p></div><span class="badge-pill ' + (o.type === 'positive' ? 'badge-pass' : 'badge-fail') + ' text-[10px] px-2 py-1 rounded-full flex-shrink-0">' + (o.type === 'positive' ? 'Positive' : 'At-Risk') + '</span></div></div>';
             }).join('') : '<p class="text-sm text-slate-400">No observations logged yet.</p>') + '</div>';
           }
           function setObsType(type) { hapticFeedback(); state.obsType = type; render(); }
@@ -7764,7 +7764,7 @@ export default async function SolTrendApp() {
             '</div>' +
             '<div class="space-y-2">' + (incidents.length > 0 ? incidents.map(function(i) {
               const sev = sevMap[i.severity] || { label: i.severity, hex: '#64748b' };
-              return '<div class="card rounded-xl p-4"><div class="flex items-start justify-between gap-3"><div class="flex-1 min-w-0"><p class="text-sm font-medium text-white">' + i.description + '</p>' + (i.correctiveAction ? '<p class="text-xs text-slate-400 mt-1">Corrective action: ' + i.correctiveAction + '</p>' : '') + '<p class="text-xs text-slate-400 mt-1">' + i.reportedBy + ' · ' + formatDate(i.createdAt) + '</p></div><div class="flex flex-col items-end gap-2 flex-shrink-0">' + statusBadge(sev.label, sev.hex) + (i.status === 'closed' ? '<span class="text-xs text-emerald-400">Closed</span>' : '<button onclick="closeIncident(\\'' + i.id + '\\')" class="text-xs text-amber-400 hover:text-amber-300">Close out</button>') + '</div></div></div>';
+              return '<div class="card rounded-xl p-4"><div class="flex items-start justify-between gap-3"><div class="flex-1 min-w-0"><p class="text-sm font-medium text-white whitespace-pre-wrap">' + escapeHtml(i.description) + '</p>' + (i.correctiveAction ? '<p class="text-xs text-slate-400 mt-1 whitespace-pre-wrap">Corrective action: ' + escapeHtml(i.correctiveAction) + '</p>' : '') + '<p class="text-xs text-slate-400 mt-1">' + i.reportedBy + ' · ' + formatDate(i.createdAt) + '</p></div><div class="flex flex-col items-end gap-2 flex-shrink-0">' + statusBadge(sev.label, sev.hex) + (i.status === 'closed' ? '<span class="text-xs text-emerald-400">Closed</span>' : '<button onclick="closeIncident(\\'' + i.id + '\\')" class="text-xs text-amber-400 hover:text-amber-300">Close out</button>') + '</div></div></div>';
             }).join('') : '<p class="text-sm text-slate-400">No incidents reported. Nice work.</p>') + '</div>';
           }
           function setIncidentSeverity(s) { hapticFeedback(); state.incidentSeverity = s; render(); }
@@ -9186,7 +9186,7 @@ export default async function SolTrendApp() {
               // past the card's right edge instead of wrapping. items-
               // start (not items-center) so a two-line note doesn't look
               // vertically off against the single-line hours badge.
-              '<div class="card rounded-xl p-5"><h3 class="font-display font-semibold text-white text-sm mb-3">Recent Delays</h3>' + (recent.length > 0 ? '<div class="space-y-2">' + recent.map(d => '<div class="flex items-start justify-between gap-3 py-2 border-b border-slate-700/50 last:border-0"><div class="min-w-0"><p class="text-sm text-white capitalize">' + d.reason.replace(/_/g, ' ') + '</p><p class="text-xs text-slate-400 break-words">' + formatDate(d.date) + (d.description ? ' · ' + d.description : '') + '</p></div>' + (d.hoursLost ? '<span class="text-xs text-slate-400 flex-shrink-0">' + d.hoursLost + 'h</span>' : '') + '</div>').join('') + '</div>' : '<p class="text-sm text-slate-400">No delays logged yet.</p>') + '</div>' +
+              '<div class="card rounded-xl p-5"><h3 class="font-display font-semibold text-white text-sm mb-3">Recent Delays</h3>' + (recent.length > 0 ? '<div class="space-y-2">' + recent.map(d => '<div class="flex items-start justify-between gap-3 py-2 border-b border-slate-700/50 last:border-0"><div class="min-w-0"><p class="text-sm text-white capitalize">' + d.reason.replace(/_/g, ' ') + '</p><p class="text-xs text-slate-400 break-words whitespace-pre-wrap">' + formatDate(d.date) + (d.description ? ' · ' + escapeHtml(d.description) : '') + '</p></div>' + (d.hoursLost ? '<span class="text-xs text-slate-400 flex-shrink-0">' + d.hoursLost + 'h</span>' : '') + '</div>').join('') + '</div>' : '<p class="text-sm text-slate-400">No delays logged yet.</p>') + '</div>' +
             '</div>';
           }
           function setDelayReason(reason) { hapticFeedback(); state.delayReason = reason; render(); }
@@ -9494,7 +9494,7 @@ export default async function SolTrendApp() {
                 const overdue = p.dueDate && p.status !== 'resolved' && parseLocalDate(p.dueDate).getTime() < Date.now();
                 return '<div class="card rounded-xl p-4">' +
                   '<div class="flex items-start justify-between gap-3">' +
-                    '<div class="flex-1 min-w-0"><p class="text-white text-sm"><span class="font-mono text-[11px] text-slate-500 mr-1.5">' + (p.number || '—') + '</span>' + p.description + '</p>' +
+                    '<div class="flex-1 min-w-0"><p class="text-white text-sm whitespace-pre-wrap"><span class="font-mono text-[11px] text-slate-500 mr-1.5">' + (p.number || '—') + '</span>' + escapeHtml(p.description) + '</p>' +
                     '<div class="flex flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-slate-400">' +
                       (p.location ? '<span>' + p.location + '</span>' : '') +
                       (p.assignedTo ? '<span>' + p.assignedTo + '</span>' : '') +
