@@ -3167,15 +3167,15 @@ export default async function SolTrendApp() {
             // auto-summary when no log was taken.
             const dayCrewTotal = dayLog && Array.isArray(dayLog.crew) ? dayLog.crew.reduce(function(s, c) { return s + (parseInt(c.count) || 0); }, 0) : 0;
             const crewLine = dayLog && Array.isArray(dayLog.crew) && dayLog.crew.length > 0
-              ? dayLog.crew.map(function(c) { return c.count + ' ' + c.trade; }).join(', ') + ' (' + dayCrewTotal + ' total)'
+              ? dayLog.crew.map(function(c) { return c.count + ' ' + escapeHtml(c.trade); }).join(', ') + ' (' + dayCrewTotal + ' total)'
               : null;
             const notesContent = dayLog
               ? '<div style="margin-bottom:' + ((crewLine || dayLog.weather || dayLog.visitors) ? '10px' : '0') + ';">' +
                   (crewLine ? '<div><strong>Crew:</strong> ' + crewLine + '</div>' : '') +
-                  (dayLog.weather ? '<div><strong>Weather:</strong> ' + dayLog.weather + '</div>' : '') +
-                  (dayLog.visitors ? '<div><strong>Visitors:</strong> ' + dayLog.visitors + '</div>' : '') +
+                  (dayLog.weather ? '<div><strong>Weather:</strong> ' + escapeHtml(dayLog.weather) + '</div>' : '') +
+                  (dayLog.visitors ? '<div><strong>Visitors:</strong> ' + escapeHtml(dayLog.visitors) + '</div>' : '') +
                 '</div>' +
-                (dayLog.narrative ? dayLog.narrative : '<em>No narrative notes entered for this date.</em>')
+                (dayLog.narrative ? '<div style="white-space:pre-wrap;">' + escapeHtml(dayLog.narrative) + '</div>' : '<em>No narrative notes entered for this date.</em>')
               : 'Weather conditions were favorable for pile driving operations. All crews operating at normal capacity. ' + (failed > 0 ? failed + ' piles failed QC and require remediation. ' : '') + (dayRefusals > 0 ? dayRefusals + ' refusal(s) logged - engineering notified for alternative pile locations.' : 'No refusals encountered today.') +
                 '<div style="margin-top:8px;font-size:11px;color:#b45309;">No Daily Log was recorded for this date - showing an auto-generated summary instead.</div>';
             // Needs Attention - open blocking RFIs / overdue submittals and
@@ -3236,7 +3236,7 @@ export default async function SolTrendApp() {
                   .qc-card .label { font-size: 11px; font-weight: 600; text-transform: uppercase; margin-top: 4px; }
                   .notes-section { background: #fefce8; border: 2px dashed #f59e0b; border-radius: 10px; padding: 20px; margin-bottom: 25px; }
                   .notes-section h3 { font-size: 14px; font-weight: 700; color: #92400e; margin-bottom: 10px; }
-                  .notes-content { font-size: 13px; color: #78350f; line-height: 1.6; }
+                  .notes-content { font-size: 13px; color: #78350f; line-height: 1.6; white-space: pre-wrap; }
                   .photo-gallery { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
                   .photo-item { aspect-ratio: 4/3; background: #e2e8f0; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #64748b; font-size: 12px; }
                   .photo-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -3445,7 +3445,7 @@ export default async function SolTrendApp() {
                   .comparison-value { font-weight: 600; color: #1e293b; }
                   .notes-section { background: #eff6ff; border: 2px dashed #3b82f6; border-radius: 10px; padding: 20px; margin-bottom: 25px; }
                   .notes-section h3 { font-size: 14px; font-weight: 700; color: #1e40af; margin-bottom: 10px; }
-                  .notes-content { font-size: 13px; color: #1e3a8a; line-height: 1.6; }
+                  .notes-content { font-size: 13px; color: #1e3a8a; line-height: 1.6; white-space: pre-wrap; }
                   .photo-gallery { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
                   .photo-item { aspect-ratio: 4/3; background: #e2e8f0; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #64748b; font-size: 12px; }
                   .photo-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -3686,7 +3686,7 @@ export default async function SolTrendApp() {
                   .comparison-badge.negative { background: #fee2e2; color: #991b1b; }
                   .notes-section { background: #f0fdf4; border: 2px dashed #22c55e; border-radius: 10px; padding: 20px; margin-top: 25px; }
                   .notes-section h3 { font-size: 14px; font-weight: 700; color: #166534; margin-bottom: 10px; }
-                  .notes-content { font-size: 13px; color: #166534; line-height: 1.6; }
+                  .notes-content { font-size: 13px; color: #166534; line-height: 1.6; white-space: pre-wrap; }
                   .photo-gallery { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
                   .photo-item { aspect-ratio: 4/3; background: #e2e8f0; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #64748b; font-size: 12px; }
                   .photo-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -3917,7 +3917,7 @@ export default async function SolTrendApp() {
                   .footer { margin-top: 40px; text-align: center; color: #94a3b8; font-size: 12px; }
                   .notes-section { background: #faf5ff; border: 2px dashed #a855f7; border-radius: 10px; padding: 20px; margin-bottom: 25px; }
                   .notes-section h3 { font-size: 14px; font-weight: 700; color: #6b21a8; margin-bottom: 10px; }
-                  .notes-content { font-size: 13px; color: #581c87; line-height: 1.6; }
+                  .notes-content { font-size: 13px; color: #581c87; line-height: 1.6; white-space: pre-wrap; }
                   .photo-gallery { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
                   .photo-item { aspect-ratio: 4/3; background: #e2e8f0; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #64748b; font-size: 12px; }
                   .photo-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -4076,7 +4076,7 @@ export default async function SolTrendApp() {
                   .footer { margin-top: 40px; text-align: center; color: #94a3b8; font-size: 12px; }
                   .notes-section { background: #ecfeff; border: 2px dashed #06b6d4; border-radius: 10px; padding: 20px; margin-bottom: 25px; }
                   .notes-section h3 { font-size: 14px; font-weight: 700; color: #0e7490; margin-bottom: 10px; }
-                  .notes-content { font-size: 13px; color: #155e75; line-height: 1.6; }
+                  .notes-content { font-size: 13px; color: #155e75; line-height: 1.6; white-space: pre-wrap; }
                 </style>
               </head>
               <body>
@@ -4255,7 +4255,7 @@ export default async function SolTrendApp() {
                   .footer { margin-top: 40px; text-align: center; color: #94a3b8; font-size: 12px; }
                   .notes-section { background: #faf5ff; border: 2px dashed #a855f7; border-radius: 10px; padding: 20px; margin-bottom: 25px; }
                   .notes-section h3 { font-size: 14px; font-weight: 700; color: #6b21a8; margin-bottom: 10px; }
-                  .notes-content { font-size: 13px; color: #581c87; line-height: 1.6; }
+                  .notes-content { font-size: 13px; color: #581c87; line-height: 1.6; white-space: pre-wrap; }
                 </style>
               </head>
               <body>
@@ -4436,7 +4436,7 @@ export default async function SolTrendApp() {
                   .footer { margin-top: 40px; text-align: center; color: #94a3b8; font-size: 12px; }
                   .notes-section { background: #fff7ed; border: 2px dashed #f97316; border-radius: 10px; padding: 20px; margin-bottom: 25px; }
                   .notes-section h3 { font-size: 14px; font-weight: 700; color: #9a3412; margin-bottom: 10px; }
-                  .notes-content { font-size: 13px; color: #7c2d12; line-height: 1.6; }
+                  .notes-content { font-size: 13px; color: #7c2d12; line-height: 1.6; white-space: pre-wrap; }
                   .photo-gallery { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
                   .photo-item { aspect-ratio: 4/3; background: #e2e8f0; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #64748b; font-size: 12px; }
                   .photo-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -4754,7 +4754,7 @@ export default async function SolTrendApp() {
                   tr:nth-child(even) td { background: #f8fafc; }
                   .notes-section { background: #eef2ff; border: 2px dashed #6366f1; border-radius: 10px; padding: 20px; margin-bottom: 25px; }
                   .notes-section h3 { font-size: 14px; font-weight: 700; color: #3730a3; margin-bottom: 10px; }
-                  .notes-content { font-size: 13px; color: #312e81; line-height: 1.6; }
+                  .notes-content { font-size: 13px; color: #312e81; line-height: 1.6; white-space: pre-wrap; }
                   .report-footer { border-top: 2px solid #e2e8f0; padding-top: 15px; margin-top: 30px; display: flex; justify-content: space-between; font-size: 11px; color: #94a3b8; }
                 </style>
               </head>
