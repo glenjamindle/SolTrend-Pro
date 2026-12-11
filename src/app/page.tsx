@@ -403,6 +403,9 @@ export default async function SolTrendApp() {
             refusalResolveNotes: '',
             refusalResolveMethod: '',
             remediationBackfillPreview: null,
+            // Which method's swatch picker is open in Settings -> Pile
+            // Layout (a method label, or null when none is open).
+            remediationColorPickerFor: null,
             // date/piles/tables/modules were previously read straight off
             // the uncontrolled DOM inputs instead of being tracked here -
             // harmless on its own, but render() replaces the whole #app DOM
@@ -1022,21 +1025,63 @@ export default async function SolTrendApp() {
             });
             return counts;
           }
-          // Fixed, visually distinct palette a resolved refusal's color is
-          // picked from, keyed off its remediation method so the choice is
-          // stable across renders and works for ANY methods a project
-          // configures (see Settings -> Pile Layout), not just a hardcoded
-          // few - a new method a project adds later just gets the next
-          // color in rotation (by a stable hash, not list position, so
-          // reordering/removing other methods doesn't reshuffle colors
-          // already in use elsewhere). Deliberately disjoint from the
-          // fixed pass/fail/refusal/redesign/notstarted colors above.
-          const REMEDIATION_COLOR_PALETTE = ['#06b6d4', '#3b82f6', '#ec4899', '#14b8a6', '#eab308', '#8b5cf6', '#f43f5e', '#84cc16'];
-          function remediationColorFor(method) {
+          // Fixed, validated palette a resolved refusal's color is picked
+          // from, keyed off its remediation method. Used to be an 8-color
+          // hash-based assignment (REMEDIATION_COLOR_PALETTE, keyed off a
+          // hash of the method string) - Glen reported the hashed colors
+          // were too close together ("all the blues look the same, purples
+          // and greens too"), which checks out: a hash doesn't know hue
+          // from hue, and several of those 8 were near-duplicates of each
+          // other and of the fixed redesign-required purple below.
+          //
+          // Replaced with exactly 3 swatches, hand-picked with the dataviz
+          // skill's validator (scripts/validate_palette.js, OKLab Delta E,
+          // --pairs all - every swatch can be a neighbor of every other on
+          // a dense pile grid, not just adjacent ones) so they clear BOTH
+          // the CVD-safety gate and the full-color-vision gate against
+          // each other AND against this map's fixed status colors (pass
+          // green #22c55e, fail red #ef4444, open-refusal orange #f97316,
+          // redesign purple #a855f7):
+          //   #0c65af  medium blue     (worst-pair Delta E vs the above: ~20, CVD ~12)
+          //   #7e4f04  bronze/amber    (worst-pair Delta E vs the above: ~23, CVD ~8)
+          //   #a9177e  magenta         (worst-pair Delta E vs the above: ~19, CVD ~17)
+          // All three also clear 3:1 contrast against a white surface with
+          // white label text (6-7:1), so a label can sit directly on the
+          // fill. This is a hard cap at 3: the skill's reference palette
+          // shows no set of hues clears the all-pairs floor past 3 slots
+          // without re-stepping, and re-stepping would mean moving off
+          // validated values. A 4th+ configured method has no validated
+          // swatch to fall back to, so it reads as neutral gray on the map
+          // (still gets its own legend row and label) rather than
+          // guessing an unvalidated hue - fold a 4th+ method into the
+          // legend's text label, don't add another color.
+          //
+          // Assignment is in FIXED ORDER by the method's position in the
+          // project's remediationMethods list (never a hash, never
+          // cycled, per the skill's categorical-color rule), so which
+          // method gets which swatch is predictable and stable as long as
+          // methods aren't reordered. Glen can override any one method's
+          // swatch from the same validated set via the picker next to its
+          // chip in Settings -> Pile Layout (see remediationCard); that
+          // choice is saved per-method in Project.remediationColors and
+          // takes priority over the position-based default.
+          const REMEDIATION_SWATCHES = [
+            { hex: '#0c65af', name: 'Blue' },
+            { hex: '#7e4f04', name: 'Bronze' },
+            { hex: '#a9177e', name: 'Magenta' },
+          ];
+          function remediationColorOverridesFor(project) {
+            try { return JSON.parse((project && project.remediationColors) || '{}'); } catch (e) { return {}; }
+          }
+          function remediationColorFor(method, project) {
             if (!method) return '#64748b';
-            let hash = 0;
-            for (let i = 0; i < method.length; i++) hash = (hash * 31 + method.charCodeAt(i)) >>> 0;
-            return REMEDIATION_COLOR_PALETTE[hash % REMEDIATION_COLOR_PALETTE.length];
+            project = project || state.currentProject;
+            const overrides = remediationColorOverridesFor(project);
+            if (overrides[method]) return overrides[method];
+            const methods = remediationMethodsFor(project);
+            const idx = methods.indexOf(method);
+            if (idx < 0 || idx >= REMEDIATION_SWATCHES.length) return '#64748b';
+            return REMEDIATION_SWATCHES[idx].hex;
           }
           // A pile's current status for the Pile Map, Pile Status Report,
           // and the pile detail modal. Used to just be pass/fail/refusal/
@@ -7064,9 +7109,23 @@ export default async function SolTrendApp() {
               '<h3 class="font-display font-semibold text-white text-sm">Refusal Remediation Methods</h3>' +
               '<p class="text-xs text-slate-400">Approved methods for closing out a refusal on this project (e.g. Cut &amp; Punch). Required when marking a refusal Resolved in the Refusals tab, so the Pile Map and as-built reports can show how each one was actually closed out, not just that it was.</p>' +
               (remediationMethods.length === 0 ? '<p class="text-sm text-slate-500 italic">No methods added yet.</p>' :
-                '<div class="flex flex-wrap gap-2">' + remediationMethods.map(function(m, idx) {
-                  return '<span class="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-full pl-3 pr-1.5 py-1 text-xs text-slate-200"><span class="w-2 h-2 rounded-full" style="background:' + remediationColorFor(m) + '"></span>' + escapeHtml(m) + '<button onclick="removeRemediationMethod(' + idx + ')" class="text-slate-500 hover:text-red-400 p-0.5">' + icon('x', 'w-3 h-3') + '</button></span>';
-                }).join('') + '</div>') +
+                '<div class="flex flex-wrap gap-2 items-start">' + remediationMethods.map(function(m, idx) {
+                  const currentColor = remediationColorFor(m);
+                  const pickerOpen = state.remediationColorPickerFor === idx;
+                  const picker = !pickerOpen ? '' : '<div class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 mt-1">' +
+                    REMEDIATION_SWATCHES.map(function(s) {
+                      const active = s.hex === currentColor;
+                      return '<button onclick="setRemediationColor(' + idx + ', \\'' + s.hex + '\\')" title="' + s.name + '" class="w-5 h-5 rounded-full ' + (active ? 'ring-2 ring-offset-2 ring-offset-slate-900 ring-white' : 'opacity-70 hover:opacity-100') + '" style="background:' + s.hex + '"></button>';
+                    }).join('') + '</div>';
+                  return '<div class="flex flex-col">' +
+                    '<span class="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-full pl-2.5 pr-1.5 py-1 text-xs text-slate-200">' +
+                      '<button onclick="toggleRemediationColorPicker(' + idx + ')" title="Change color" class="w-2.5 h-2.5 rounded-full hover:ring-2 hover:ring-white/50" style="background:' + currentColor + '"></button>' +
+                      escapeHtml(m) +
+                      '<button onclick="removeRemediationMethod(' + idx + ')" class="text-slate-500 hover:text-red-400 p-0.5">' + icon('x', 'w-3 h-3') + '</button>' +
+                    '</span>' + picker +
+                  '</div>';
+                }).join('') + '</div>' +
+                (remediationMethods.length > REMEDIATION_SWATCHES.length ? '<p class="text-xs text-amber-400/80">Only the first ' + REMEDIATION_SWATCHES.length + ' methods get a validated, contrasting color - any beyond that share a neutral gray on the map (still labeled by name in the legend). Keeping the color-coded list short is what keeps it readable at a glance.</p>' : '')) +
               '<div class="flex gap-2"><input type="text" id="newRemediationMethod" placeholder="e.g. Drill &amp; Redrive" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm"><button onclick="addRemediationMethod()" class="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-medium">Add</button></div>' +
               (hasRole('admin') && remediationMethods.length > 0 ? '<div class="border-t border-slate-700/50 pt-3 space-y-2">' +
                 '<p class="text-xs text-slate-400">Already-resolved refusals from before this field existed only have their method typed into the resolution notes. ' + (state.remediationBackfillPreview ? '' : '<button onclick="previewRemediationBackfill()" class="text-amber-400 hover:text-amber-300 underline">Preview a one-time backfill</button> from those notes.') + '</p>' +
@@ -7153,6 +7212,49 @@ export default async function SolTrendApp() {
             const methods = remediationMethodsFor(state.currentProject);
             methods.splice(idx, 1);
             saveRemediationMethods(methods);
+          }
+          // Per-method swatch override (see REMEDIATION_SWATCHES /
+          // remediationColorFor above). Stored separately from the methods
+          // list itself so reordering or renaming methods doesn't disturb
+          // a color someone deliberately picked. Both take the method's
+          // INDEX in the project's methods list rather than its label, so
+          // the onclick markup never has to escape arbitrary method text
+          // into a JS string (same reasoning as removeRemediationMethod(idx)
+          // above).
+          function toggleRemediationColorPicker(idx) {
+            state.remediationColorPickerFor = state.remediationColorPickerFor === idx ? null : idx;
+            render();
+          }
+          async function setRemediationColor(idx, hex) {
+            const project = state.currentProject;
+            if (!project) return;
+            const methods = remediationMethodsFor(project);
+            const method = methods[idx];
+            if (!method) return;
+            const prev = project.remediationColors;
+            const overrides = remediationColorOverridesFor(project);
+            overrides[method] = hex;
+            project.remediationColors = JSON.stringify(overrides);
+            state.remediationColorPickerFor = null;
+            render();
+            try {
+              const response = await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 'project', companyId: state.companyId, data: { id: project.id, remediationColors: project.remediationColors } })
+              });
+              if (!response.ok) {
+                const err = await response.json().catch(function() { return {}; });
+                showToast(err.error || 'Failed to save that color.', 'error');
+                project.remediationColors = prev;
+                render();
+              }
+            } catch (e) {
+              console.error('Save remediation color error:', e);
+              showToast('Failed to save that color - check your connection.', 'error');
+              project.remediationColors = prev;
+              render();
+            }
           }
           // One-time backfill for refusals that were marked Resolved
           // before this field existed, where the method actually used was

@@ -283,6 +283,9 @@ export async function POST(request: NextRequest) {
           // fixed field above comes through as undefined and Prisma leaves
           // it alone; only touch it when a save actually includes it.
           if (data.remediationMethods !== undefined) projectUpdateData.remediationMethods = data.remediationMethods
+          // Same guard, for the per-method color-override map saved by
+          // the swatch picker next to each method chip.
+          if (data.remediationColors !== undefined) projectUpdateData.remediationColors = data.remediationColors
           if (data.totalRows !== undefined && data.pilesPerRow !== undefined) {
             projectUpdateData.totalRows = data.totalRows
             projectUpdateData.pilesPerRow = data.pilesPerRow
