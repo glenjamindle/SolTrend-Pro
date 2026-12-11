@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
       achievedDepth: r.achievedDepth,
       notes: r.notes,
       status: r.status,
+      remediationMethod: r.remediationMethod,
       resolutionNotes: r.resolutionNotes,
       resolvedBy: r.resolvedBy,
       resolvedAt: r.resolvedAt,
@@ -139,24 +140,26 @@ export async function POST(request: NextRequest) {
 }
 
 // PATCH /api/refusals
-// body: { projectId, pileId, status, resolutionNotes?, resolvedBy }
+// body: { projectId, pileId, status, resolutionNotes?, remediationMethod?, resolvedBy }
 // Updates a refusal's remediation status (open / resolved / redesign_required)
 // without touching the original field-logged data (reason, targetDepth,
 // achievedDepth, notes, photos, gps) - resolutionNotes is a separate field
 // for what was done to close it out, not a replacement of what was logged
 // at the time of the refusal. Reopening (status: 'open') clears
 // resolvedBy/resolvedAt so a reopened refusal doesn't carry a stale
-// "resolved by / at" from a previous resolution.
+// "resolved by / at" from a previous resolution. remediationMethod is
+// required when marking a refusal resolved (the Pile Map and as-built
+// reports key off it - see getInspectionStatus() in page.tsx) and is
+// cleared for every other status, same as resolvedBy/resolvedAt, so a
+// reopened or redesign_required refusal doesn't carry a stale method from
+// an earlier resolution.
 export async function PATCH(request: NextRequest) {
   try {
     const body = await request.json()
-    const { projectId, pileId, status, resolutionNotes, resolvedBy } = body
+    const { projectId, pileId, status, resolutionNotes, remediationMethod, resolvedBy } = body
 
-    if (!projectId || !pileId || !status) {
-      return NextResponse.json({ error: 'projectId, pileId and status are required' }, { status: 400 })
-    }
-    if (!['open', 'resolved', 'redesign_required'].includes(status)) {
-      return NextResponse.json({ error: 'status must be open, resolved, or redesign_required' }, { status: 400 })
+    if (!projectId || !pileId) {
+      return NextResponse.json({ error: 'projectId and pileId are required' }, { status: 400 })
     }
 
     const existing = await prisma.refusal.findUnique({
@@ -164,6 +167,38 @@ export async function PATCH(request: NextRequest) {
     })
     if (!existing) {
       return NextResponse.json({ error: 'Refusal not found' }, { status: 404 })
+    }
+
+    // Metadata-only update: status omitted entirely means "just set the
+    // remediation method, leave the resolution itself alone." Exists for
+    // backfilling a structured method onto a refusal that was already
+    // marked resolved before this field existed (e.g. from free-text
+    // resolutionNotes) - the normal status-change path below always
+    // re-stamps resolvedAt/resolvedBy to now, which would be wrong here
+    // since the refusal isn't being re-resolved, just annotated.
+    if (status === undefined) {
+      if (existing.status !== 'resolved') {
+        return NextResponse.json({ error: 'Can only set remediationMethod without changing status on an already-resolved refusal' }, { status: 400 })
+      }
+      if (!(typeof remediationMethod === 'string' && remediationMethod.trim())) {
+        return NextResponse.json({ error: 'remediationMethod is required' }, { status: 400 })
+      }
+      const updated = await prisma.refusal.update({
+        where: { projectId_pileId: { projectId, pileId } },
+        data: { remediationMethod: remediationMethod.trim() },
+        include: {
+          user: { select: { name: true } },
+          resolvedBy: { select: { name: true } },
+        },
+      })
+      return NextResponse.json(updated)
+    }
+
+    if (!['open', 'resolved', 'redesign_required'].includes(status)) {
+      return NextResponse.json({ error: 'status must be open, resolved, or redesign_required' }, { status: 400 })
+    }
+    if (status === 'resolved' && !(typeof remediationMethod === 'string' && remediationMethod.trim())) {
+      return NextResponse.json({ error: 'remediationMethod is required to mark a refusal resolved' }, { status: 400 })
     }
 
     const isReopen = status === 'open'
@@ -177,6 +212,7 @@ export async function PATCH(request: NextRequest) {
       where: { projectId_pileId: { projectId, pileId } },
       data: {
         status,
+        remediationMethod: status === 'resolved' ? remediationMethod.trim() : null,
         resolutionNotes: isReopen ? null : (resolutionNotes ?? existing.resolutionNotes),
         resolvedById: isReopen ? null : resolvedById,
         resolvedAt: isReopen ? null : new Date(),

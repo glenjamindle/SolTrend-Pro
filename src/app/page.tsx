@@ -102,6 +102,17 @@ export default async function SolTrendApp() {
         .status-fail { background: #ef4444; }
         .status-refusal { background: #f97316; }
         .status-notstarted { background: #1e293b; border-color: #334155; }
+        /* A refusal marked Redesign Required is still an open engineering
+           item (not closed out like Resolved below) - its own color so it
+           isn't lost in the same orange as a plain unresolved refusal. */
+        .status-redesign { background: #a855f7; }
+        /* A resolved refusal's actual cell color comes from an inline
+           style (see remediationColorFor() below), keyed off which
+           project-specific remediation method closed it out - this class
+           only supplies a fallback for the rare case a resolved refusal
+           has no method on file yet (e.g. one resolved before this
+           feature existed). */
+        .status-resolved { background: #64748b; }
         /* "to { transform: translateY(0); }" looks like a no-op but isn't:
            any transform value other than the keyword none creates a new
            CSS stacking context on that element, and with animation-fill-
@@ -390,6 +401,8 @@ export default async function SolTrendApp() {
             refusalListExpanded: null,
             refusalResolveStatus: null,
             refusalResolveNotes: '',
+            refusalResolveMethod: '',
+            remediationBackfillPreview: null,
             // date/piles/tables/modules were previously read straight off
             // the uncontrolled DOM inputs instead of being tracked here -
             // harmless on its own, but render() replaces the whole #app DOM
@@ -1009,12 +1022,54 @@ export default async function SolTrendApp() {
             });
             return counts;
           }
+          // Fixed, visually distinct palette a resolved refusal's color is
+          // picked from, keyed off its remediation method so the choice is
+          // stable across renders and works for ANY methods a project
+          // configures (see Settings -> Pile Layout), not just a hardcoded
+          // few - a new method a project adds later just gets the next
+          // color in rotation (by a stable hash, not list position, so
+          // reordering/removing other methods doesn't reshuffle colors
+          // already in use elsewhere). Deliberately disjoint from the
+          // fixed pass/fail/refusal/redesign/notstarted colors above.
+          const REMEDIATION_COLOR_PALETTE = ['#06b6d4', '#3b82f6', '#ec4899', '#14b8a6', '#eab308', '#8b5cf6', '#f43f5e', '#84cc16'];
+          function remediationColorFor(method) {
+            if (!method) return '#64748b';
+            let hash = 0;
+            for (let i = 0; i < method.length; i++) hash = (hash * 31 + method.charCodeAt(i)) >>> 0;
+            return REMEDIATION_COLOR_PALETTE[hash % REMEDIATION_COLOR_PALETTE.length];
+          }
+          // A pile's current status for the Pile Map, Pile Status Report,
+          // and the pile detail modal. Used to just be pass/fail/refusal/
+          // notstarted - checking "does ANY refusal record exist for this
+          // pile" and nothing else, so marking a refusal Resolved or
+          // Redesign Required via the Refusals tab's resolve panel never
+          // changed what this returned: every place that calls this kept
+          // showing the pile as an open orange refusal forever, no matter
+          // how many refusals got resolved, because the real Refusal.status
+          // field (open/resolved/redesign_required) was never consulted -
+          // only whether a refusal record existed at all. That's the bug
+          // behind Glen resolving 400+ refusals and nothing but the
+          // dashboard's resolved-refusal percentage (which DOES read
+          // refusal.status directly) reflecting it.
+          //
+          // Now returns 'redesign' and 'resolved' as their own distinct
+          // statuses so callers that care about the difference (the Pile
+          // Map's color, deletePileRecord's refusal-vs-inspection check,
+          // the pile detail modal) can tell a truly-closed-out pile apart
+          // from one that's still an open engineering item. Callers that
+          // only cared about the old coarse pass/fail/refusal/notstarted
+          // split (the Pile Status Report's zone breakdown, the Refusal
+          // Report's "needs a resolving re-inspection" check) have been
+          // updated at their own call sites instead of being silently
+          // papered over here.
           function getInspectionStatus(pileId) {
             const inspection = state.inspections.find(i => i.pileId === pileId);
             if (inspection) return inspection.status;
             const refusal = state.refusals.find(r => r.pileId === pileId);
-            if (refusal) return 'refusal';
-            return 'notstarted';
+            if (!refusal) return 'notstarted';
+            if (refusal.status === 'resolved') return 'resolved';
+            if (refusal.status === 'redesign_required') return 'redesign';
+            return 'refusal';
           }
           function hapticFeedback() { if ('vibrate' in navigator) navigator.vibrate(10); }
           function playSound(type) {
@@ -2600,7 +2655,7 @@ export default async function SolTrendApp() {
           // REPORT_CATEGORICAL is a separate fixed-order set (used for
           // fail-reason / refusal-reason / pile-type / zone breakdowns) so
           // those never collide visually with the status colors.
-          const REPORT_STATUS_COLORS = { pass: '#22c55e', fail: '#ef4444', refusal: '#f97316', pending: '#94a3b8' };
+          const REPORT_STATUS_COLORS = { pass: '#22c55e', fail: '#ef4444', refusal: '#f97316', redesign: '#a855f7', resolved: '#06b6d4', pending: '#94a3b8' };
           const REPORT_CATEGORICAL = ['#2a78d6', '#1baf7a', '#eda100', '#e87ba4', '#4a3aa7', '#94a3b8'];
           function reportColorFor(index) { return REPORT_CATEGORICAL[index % REPORT_CATEGORICAL.length]; }
           // A single horizontal bar split into proportional colored
@@ -4036,7 +4091,15 @@ export default async function SolTrendApp() {
                 const zone = p.zone || 'Ungrouped';
                 if (!byZone[zone]) byZone[zone] = { pass: 0, fail: 0, refusal: 0, notstarted: 0 };
                 const status = getInspectionStatus(p.pileId);
-                byZone[zone][status === 'pass' || status === 'fail' || status === 'refusal' ? status : 'notstarted']++;
+                // This breakdown only has the original 4 columns - a
+                // resolved refusal counts toward Passed (it's closed out,
+                // same as this table's always meant "no longer a problem
+                // at this location"), while Redesign Required still
+                // counts as Refusal (engineering hasn't acted yet, so the
+                // pile is still an open problem) - same distinction the
+                // Refusal Report's Needs Attention check makes.
+                const bucket = status === 'resolved' ? 'pass' : status === 'redesign' ? 'refusal' : (status === 'pass' || status === 'fail' || status === 'refusal' ? status : 'notstarted');
+                byZone[zone][bucket]++;
               });
               Object.keys(byZone).sort().forEach(function(zone) {
                 zoneRows.push({ zone: zone, counts: byZone[zone] });
@@ -4105,11 +4168,13 @@ export default async function SolTrendApp() {
                   \${reportPileGrid(reportLayoutRows(), function(p) {
                     if (p.skip) return { skip: true };
                     const status = getInspectionStatus(p.pileId);
-                    return { color: status === 'pass' ? REPORT_STATUS_COLORS.pass : status === 'fail' ? REPORT_STATUS_COLORS.fail : status === 'refusal' ? REPORT_STATUS_COLORS.refusal : REPORT_STATUS_COLORS.pending };
+                    return { color: status === 'pass' ? REPORT_STATUS_COLORS.pass : status === 'fail' ? REPORT_STATUS_COLORS.fail : status === 'refusal' ? REPORT_STATUS_COLORS.refusal : status === 'redesign' ? REPORT_STATUS_COLORS.redesign : status === 'resolved' ? REPORT_STATUS_COLORS.resolved : REPORT_STATUS_COLORS.pending };
                   }, [
                     { label: 'Passed', color: REPORT_STATUS_COLORS.pass },
                     { label: 'Failed', color: REPORT_STATUS_COLORS.fail },
                     { label: 'Refusal', color: REPORT_STATUS_COLORS.refusal },
+                    { label: 'Redesign Required', color: REPORT_STATUS_COLORS.redesign },
+                    { label: 'Resolved', color: REPORT_STATUS_COLORS.resolved },
                     { label: 'Not started', color: REPORT_STATUS_COLORS.pending },
                   ])}
                 </div>
@@ -4386,7 +4451,11 @@ export default async function SolTrendApp() {
               const items = projectAttentionItems(project);
               const unresolvedBigShortfalls = rangeRefusals.filter(function(r) {
                 const shortfall = (r.targetDepth || 72) - (r.achievedDepth || 0);
-                return shortfall >= 48 && getInspectionStatus(r.pileId) === 'refusal';
+                // 'refusal' (still open) and 'redesign' (engineering
+                // hasn't acted yet) both still need attention; only
+                // 'resolved' means it's actually been closed out.
+                const status = getInspectionStatus(r.pileId);
+                return shortfall >= 48 && (status === 'refusal' || status === 'redesign');
               });
               if (unresolvedBigShortfalls.length > 0) {
                 items.push('Pile' + (unresolvedBigShortfalls.length === 1 ? '' : 's') + ' ' + unresolvedBigShortfalls.slice(0, 5).map(function(r) { return r.pileId; }).join(', ') + (unresolvedBigShortfalls.length > 5 ? ' (+' + (unresolvedBigShortfalls.length - 5) + ' more)' : '') + ' refused 48"+ short of target depth with no resolving re-inspection on record.');
@@ -4832,6 +4901,7 @@ export default async function SolTrendApp() {
             const labelStyle = 'font-size:' + Math.min(10, cellSize) + 'px; line-height:' + Math.min(15, cellSize) + 'px';
             const term = (search || '').trim().toLowerCase();
             const isCustom = state.currentProject?.pileLayoutMode === 'custom' && state.piles && state.piles.length > 0;
+            const remediationMethodsList = (function() { try { return JSON.parse(state.currentProject?.remediationMethods || '[]'); } catch (e) { return []; } })();
             let matchCount = 0;
             let rows = '';
             let headerNote = 'Showing all ' + totalRows + ' rows';
@@ -4867,8 +4937,10 @@ export default async function SolTrendApp() {
                   const isMatch = !term || p.pileId.indexOf(term) !== -1;
                   if (term && isMatch) matchCount++;
                   const typeLabel = p.pileType && typeLabels[p.pileType] ? typeLabels[p.pileType] : (p.color || '');
+                  const cellStatus = getInspectionStatus(p.pileId);
+                  const resolvedStyle = cellStatus === 'resolved' ? '; background:' + remediationColorFor((state.refusals.find(function(r) { return r.pileId === p.pileId; }) || {}).remediationMethod) : '';
                   const borderColor = p.color ? p.color.toLowerCase().replace(/\s+/g, '') : '';
-                  cells += '<button onclick="showPileDetails(\\'' + p.pileId + '\\')" class="heat-cell status-' + getInspectionStatus(p.pileId) + (term && !isMatch ? ' dimmed' : '') + '" style="width: ' + cellSize + 'px; height: ' + cellSize + 'px' + (borderColor && borderColor !== 'nocolor' ? '; border-bottom: 3px solid ' + borderColor : '') + '" title="' + p.pileId + (typeLabel ? ' · ' + typeLabel : '') + '"></button>';
+                  cells += '<button onclick="showPileDetails(\\'' + p.pileId + '\\')" class="heat-cell status-' + cellStatus + (term && !isMatch ? ' dimmed' : '') + '" style="width: ' + cellSize + 'px; height: ' + cellSize + 'px' + (borderColor && borderColor !== 'nocolor' ? '; border-bottom: 3px solid ' + borderColor : '') + resolvedStyle + '" title="' + p.pileId + (typeLabel ? ' · ' + typeLabel : '') + '"></button>';
                 });
                 rows += '<div class="flex items-center gap-0.5 mb-0.5"><span class="row-label w-8 text-slate-400 font-mono text-right pr-1" style="' + labelStyle + '">' + rowNum + '</span>' + cells + '</div>';
               });
@@ -4880,7 +4952,9 @@ export default async function SolTrendApp() {
                   const pileId = row + '-' + pile;
                   const isMatch = !term || pileId.indexOf(term) !== -1;
                   if (term && isMatch) matchCount++;
-                  cells += '<button onclick="showPileDetails(\\'' + pileId + '\\')" class="heat-cell status-' + getInspectionStatus(pileId) + (term && !isMatch ? ' dimmed' : '') + '" style="width: ' + cellSize + 'px; height: ' + cellSize + 'px" title="' + pileId + '"></button>';
+                  const cellStatus = getInspectionStatus(pileId);
+                  const resolvedStyle = cellStatus === 'resolved' ? '; background:' + remediationColorFor((state.refusals.find(function(r) { return r.pileId === pileId; }) || {}).remediationMethod) : '';
+                  cells += '<button onclick="showPileDetails(\\'' + pileId + '\\')" class="heat-cell status-' + cellStatus + (term && !isMatch ? ' dimmed' : '') + '" style="width: ' + cellSize + 'px; height: ' + cellSize + 'px' + resolvedStyle + '" title="' + pileId + '"></button>';
                 }
                 rows += '<div class="flex items-center gap-0.5 mb-0.5"><span class="row-label w-8 text-slate-400 font-mono text-right pr-1" style="' + labelStyle + '">' + row + '</span>' + cells + '</div>';
               }
@@ -4904,7 +4978,7 @@ export default async function SolTrendApp() {
             // a given zoom level show far more of the map before that
             // internal scrollbar kicks in, instead of wasting most of a
             // tall screen on an arbitrary 60% cap.
-            return '<div class="space-y-4 animate-fade-in"><div class="flex items-center justify-between"><div><h1 class="font-display text-2xl font-bold text-white">Pile Map</h1><p class="text-slate-400">' + headerNote + '</p></div><div class="flex items-center gap-2">' + editLayoutBtn + '<button onclick="zoomOut()" class="p-2 bg-slate-700 rounded-lg text-slate-300">' + icon('zoom-out', 'w-4 h-4') + '</button><span class="text-sm text-slate-400 w-12 text-center">' + Math.round(zoom * 100) + '%</span><button onclick="zoomIn()" class="p-2 bg-slate-700 rounded-lg text-slate-300">' + icon('zoom-in', 'w-4 h-4') + '</button></div></div><div class="flex flex-wrap items-center gap-3 bg-slate-800/50 border border-slate-700 rounded-xl p-3"><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-green-500"></div><span class="text-xs text-slate-300">Passed</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-red-500"></div><span class="text-xs text-slate-300">Failed</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-orange-500"></div><span class="text-xs text-slate-300">Refusal</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-slate-500"></div><span class="text-xs text-slate-300">Not Started</span></div><div class="flex items-center gap-2 ml-auto"><input type="text" id="pileMapSearch" value="' + (search || '') + '" oninput="filterPileMap(this.value)" placeholder="Search pile, e.g. 12-7" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs w-40">' + (term ? '<span class="text-xs text-slate-400">' + matchCount + ' match' + (matchCount === 1 ? '' : 'es') + '</span>' : '') + '</div></div><div class="bg-slate-800/50 border border-slate-700 rounded-xl p-4 overflow-x-auto overflow-y-auto max-h-[calc(100vh-254px)] lg:max-h-[calc(100vh-190px)] min-h-[240px]"><div class="inline-block">' + rows + '</div></div></div><div id="pileModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 modal-backdrop"><div class="bg-slate-800 border border-slate-700 rounded-xl max-w-sm w-full" id="pileModalContent"></div></div>';
+            return '<div class="space-y-4 animate-fade-in"><div class="flex items-center justify-between"><div><h1 class="font-display text-2xl font-bold text-white">Pile Map</h1><p class="text-slate-400">' + headerNote + '</p></div><div class="flex items-center gap-2">' + editLayoutBtn + '<button onclick="zoomOut()" class="p-2 bg-slate-700 rounded-lg text-slate-300">' + icon('zoom-out', 'w-4 h-4') + '</button><span class="text-sm text-slate-400 w-12 text-center">' + Math.round(zoom * 100) + '%</span><button onclick="zoomIn()" class="p-2 bg-slate-700 rounded-lg text-slate-300">' + icon('zoom-in', 'w-4 h-4') + '</button></div></div><div class="flex flex-wrap items-center gap-3 bg-slate-800/50 border border-slate-700 rounded-xl p-3"><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-green-500"></div><span class="text-xs text-slate-300">Passed</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-red-500"></div><span class="text-xs text-slate-300">Failed</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-orange-500"></div><span class="text-xs text-slate-300">Refusal</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-slate-500"></div><span class="text-xs text-slate-300">Not Started</span></div>' + '<div class="flex items-center gap-2"><div class="w-3 h-3 rounded" style="background:#a855f7"></div><span class="text-xs text-slate-300">Redesign Required</span></div>' + remediationMethodsList.map(function(m) { return '<div class="flex items-center gap-2"><div class="w-3 h-3 rounded" style="background:' + remediationColorFor(m) + '"></div><span class="text-xs text-slate-300">' + escapeHtml(m) + '</span></div>'; }).join('') + '<div class="flex items-center gap-2 ml-auto"><input type="text" id="pileMapSearch" value="' + (search || '') + '" oninput="filterPileMap(this.value)" placeholder="Search pile, e.g. 12-7" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs w-40">' + (term ? '<span class="text-xs text-slate-400">' + matchCount + ' match' + (matchCount === 1 ? '' : 'es') + '</span>' : '') + '</div></div><div class="bg-slate-800/50 border border-slate-700 rounded-xl p-4 overflow-x-auto overflow-y-auto max-h-[calc(100vh-254px)] lg:max-h-[calc(100vh-190px)] min-h-[240px]"><div class="inline-block">' + rows + '</div></div></div><div id="pileModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 modal-backdrop"><div class="bg-slate-800 border border-slate-700 rounded-xl max-w-sm w-full" id="pileModalContent"></div></div>';
           }
 
           // Live-filters the pile map as the user types without a full
@@ -4930,7 +5004,7 @@ export default async function SolTrendApp() {
             const info = labels[status];
             const timeString = (inspection || refusal)?.timestamp ? new Date((inspection || refusal).timestamp).toLocaleString() : 'N/A';
             const userString = (inspection || refusal)?.user || 'Unknown';
-            content.innerHTML = '<div class="p-5 border-b border-slate-700/50 flex justify-between items-center"><h3 class="font-display text-lg font-bold text-white">Pile ' + pileId + '</h3><button onclick="closePileModal()" class="p-1 text-slate-400 hover:text-white">' + icon('x', 'w-5 h-5') + '</button></div><div class="p-5"><div class="flex items-center gap-3 mb-4"><div class="w-10 h-10 rounded-full ' + info.bg + ' flex items-center justify-center ' + info.color + '">' + icon(info.icon, 'w-5 h-5') + '</div><div><span class="' + info.color + ' font-bold text-lg">' + info.label + '</span><p class="text-xs text-slate-400">' + (status !== 'notstarted' ? 'Recorded' : 'No data') + '</p></div></div>' + (status !== 'notstarted' ? '<div class="space-y-2 mb-4 text-sm"><div class="flex justify-between text-slate-300"><span class="text-slate-400">Inspector:</span><span>' + userString + '</span></div><div class="flex justify-between text-slate-300"><span class="text-slate-400">Timestamp:</span><span>' + timeString + '</span></div>' + (inspection?.depth ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Depth:</span><span>' + inspection.depth + '"</span></div>' : '') + (inspection?.plumbNS ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Plumb N-S:</span><span>' + inspection.plumbNS + '°</span></div>' : '') + (status === 'refusal' ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Reason:</span><span class="capitalize">' + (refusal?.reason || 'N/A') + '</span></div>' + (refusal?.achievedDepth ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Achieved Depth:</span><span>' + refusal.achievedDepth + '"</span></div>' : '') + (refusal?.notes ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Notes:</span><span class="text-right whitespace-pre-wrap">' + escapeHtml(refusal.notes) + '</span></div>' : '') : '') + '</div>' : '') + '<div class="grid grid-cols-2 gap-2 mt-4">' + (status === 'fail' || status === 'refusal' ? '<button onclick="reinspectPile(\\'' + pileId + '\\')" class="w-full py-2 bg-amber-500 hover:bg-amber-400 text-black rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('refresh-cw', 'w-4 h-4') + ' Reinspect</button><button onclick="deletePileRecord(\\'' + pileId + '\\')" class="w-full py-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('trash-2', 'w-4 h-4') + ' Delete</button><button onclick="closePileModal()" class="col-span-2 w-full py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg font-medium text-sm">Close</button>' : status === 'notstarted' ? '<button onclick="reinspectPile(\\'' + pileId + '\\')" class="col-span-2 w-full py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('plus', 'w-4 h-4') + ' Inspect Now</button>' : '<button onclick="deletePileRecord(\\'' + pileId + '\\')" class="w-full py-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('trash-2', 'w-4 h-4') + ' Delete</button><button onclick="closePileModal()" class="w-full py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg font-medium text-sm">Close</button>') + '</div></div>';
+            content.innerHTML = '<div class="p-5 border-b border-slate-700/50 flex justify-between items-center"><h3 class="font-display text-lg font-bold text-white">Pile ' + pileId + '</h3><button onclick="closePileModal()" class="p-1 text-slate-400 hover:text-white">' + icon('x', 'w-5 h-5') + '</button></div><div class="p-5"><div class="flex items-center gap-3 mb-4"><div class="w-10 h-10 rounded-full ' + info.bg + ' flex items-center justify-center ' + info.color + '">' + icon(info.icon, 'w-5 h-5') + '</div><div><span class="' + info.color + ' font-bold text-lg">' + info.label + '</span><p class="text-xs text-slate-400">' + (status !== 'notstarted' ? 'Recorded' : 'No data') + '</p></div></div>' + (status !== 'notstarted' ? '<div class="space-y-2 mb-4 text-sm"><div class="flex justify-between text-slate-300"><span class="text-slate-400">Inspector:</span><span>' + userString + '</span></div><div class="flex justify-between text-slate-300"><span class="text-slate-400">Timestamp:</span><span>' + timeString + '</span></div>' + (inspection?.depth ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Depth:</span><span>' + inspection.depth + '"</span></div>' : '') + (inspection?.plumbNS ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Plumb N-S:</span><span>' + inspection.plumbNS + '°</span></div>' : '') + (status === 'refusal' ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Reason:</span><span class="capitalize">' + (refusal?.reason || 'N/A') + '</span></div>' + (refusal?.achievedDepth ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Achieved Depth:</span><span>' + refusal.achievedDepth + '"</span></div>' : '') + (refusal?.notes ? '<div class="flex justify-between text-slate-300"><span class="text-slate-400">Notes:</span><span class="text-right whitespace-pre-wrap">' + escapeHtml(refusal.notes) + '</span></div>' : '') : '') + '</div>' : '') + '<div class="grid grid-cols-2 gap-2 mt-4">' + ((status === 'fail' || status === 'refusal' || status === 'redesign' || status === 'resolved') ? '<button onclick="reinspectPile(\\'' + pileId + '\\')" class="w-full py-2 bg-amber-500 hover:bg-amber-400 text-black rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('refresh-cw', 'w-4 h-4') + ' Reinspect</button><button onclick="deletePileRecord(\\'' + pileId + '\\')" class="w-full py-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('trash-2', 'w-4 h-4') + ' Delete</button><button onclick="closePileModal()" class="col-span-2 w-full py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg font-medium text-sm">Close</button>' : status === 'notstarted' ? '<button onclick="reinspectPile(\\'' + pileId + '\\')" class="col-span-2 w-full py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('plus', 'w-4 h-4') + ' Inspect Now</button>' : '<button onclick="deletePileRecord(\\'' + pileId + '\\')" class="w-full py-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('trash-2', 'w-4 h-4') + ' Delete</button><button onclick="closePileModal()" class="w-full py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg font-medium text-sm">Close</button>') + '</div></div>';
             modal.classList.remove('hidden'); modal.classList.add('flex'); lucide.createIcons();
           }
           // Looks the tapped pile up by its real pileId to get its actual
@@ -4954,7 +5028,7 @@ export default async function SolTrendApp() {
           async function deletePileRecord(pileId) {
             const status = getInspectionStatus(pileId);
             if (status === 'notstarted') return;
-            const isRefusal = status === 'refusal';
+            const isRefusal = status === 'refusal' || status === 'redesign' || status === 'resolved';
             if (!confirm('Delete this ' + (isRefusal ? 'refusal' : 'inspection') + ' for pile ' + pileId + '? This cannot be undone.')) return;
             hapticFeedback();
             try {
@@ -6985,6 +7059,31 @@ export default async function SolTrendApp() {
               + '</tbody></table></div>') +
               '</div>';
 
+            const remediationMethods = (function() { try { return JSON.parse(project?.remediationMethods || '[]'); } catch (e) { return []; } })();
+            const remediationCard = !canEdit ? '' : '<div class="card rounded-xl p-4 space-y-3">' +
+              '<h3 class="font-display font-semibold text-white text-sm">Refusal Remediation Methods</h3>' +
+              '<p class="text-xs text-slate-400">Approved methods for closing out a refusal on this project (e.g. Cut &amp; Punch). Required when marking a refusal Resolved in the Refusals tab, so the Pile Map and as-built reports can show how each one was actually closed out, not just that it was.</p>' +
+              (remediationMethods.length === 0 ? '<p class="text-sm text-slate-500 italic">No methods added yet.</p>' :
+                '<div class="flex flex-wrap gap-2">' + remediationMethods.map(function(m, idx) {
+                  return '<span class="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-full pl-3 pr-1.5 py-1 text-xs text-slate-200"><span class="w-2 h-2 rounded-full" style="background:' + remediationColorFor(m) + '"></span>' + escapeHtml(m) + '<button onclick="removeRemediationMethod(' + idx + ')" class="text-slate-500 hover:text-red-400 p-0.5">' + icon('x', 'w-3 h-3') + '</button></span>';
+                }).join('') + '</div>') +
+              '<div class="flex gap-2"><input type="text" id="newRemediationMethod" placeholder="e.g. Drill &amp; Redrive" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm"><button onclick="addRemediationMethod()" class="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-medium">Add</button></div>' +
+              (hasRole('admin') && remediationMethods.length > 0 ? '<div class="border-t border-slate-700/50 pt-3 space-y-2">' +
+                '<p class="text-xs text-slate-400">Already-resolved refusals from before this field existed only have their method typed into the resolution notes. ' + (state.remediationBackfillPreview ? '' : '<button onclick="previewRemediationBackfill()" class="text-amber-400 hover:text-amber-300 underline">Preview a one-time backfill</button> from those notes.') + '</p>' +
+                (state.remediationBackfillPreview ? (
+                  '<div class="bg-slate-900/60 border border-amber-500/40 rounded-lg p-3 space-y-1.5">' +
+                    '<p class="text-xs text-slate-300">Of ' + state.remediationBackfillPreview.total + ' resolved refusal(s) with no method on file:</p>' +
+                    Object.keys(state.remediationBackfillPreview.matches).map(function(m) {
+                      const n = state.remediationBackfillPreview.matches[m].length;
+                      return n > 0 ? '<p class="text-xs text-slate-400">&bull; ' + n + ' match' + (n === 1 ? '' : 'es') + ' "' + escapeHtml(m) + '"</p>' : '';
+                    }).join('') +
+                    (state.remediationBackfillPreview.unmatched.length > 0 ? '<p class="text-xs text-amber-400">&bull; ' + state.remediationBackfillPreview.unmatched.length + ' unmatched - left for manual tagging: ' + state.remediationBackfillPreview.unmatched.slice(0, 8).map(function(id) { return escapeHtml(id); }).join(', ') + (state.remediationBackfillPreview.unmatched.length > 8 ? ' (+' + (state.remediationBackfillPreview.unmatched.length - 8) + ' more)' : '') + '</p>' : '') +
+                    '<div class="flex gap-2 pt-1"><button onclick="applyRemediationBackfill()" class="flex-1 py-2 bg-amber-500 hover:bg-amber-400 text-black rounded-lg text-xs font-bold">Apply backfill</button><button onclick="cancelRemediationBackfillPreview()" class="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg text-xs">Cancel</button></div>' +
+                  '</div>'
+                ) : '') +
+              '</div>' : '') +
+              '</div>';
+
             const dangerCard = (canClear && isCustom) ? '<div class="card rounded-xl p-4 border-red-500/30 space-y-2">' +
               '<h3 class="font-display font-semibold text-red-400 text-sm">Danger Zone</h3>' +
               '<p class="text-xs text-slate-400">Deletes every custom pile record for this project and reverts the Pile Map back to the standard procedural grid.</p>' +
@@ -6993,7 +7092,7 @@ export default async function SolTrendApp() {
 
             return '<div class="space-y-4 max-w-3xl">' +
               '<p class="text-sm text-slate-400">Import or edit the real pile-by-pile layout so the Pile Map and QC tolerances follow the actual site, gaps included - or use Standard Grid below for a project with no real layout yet.</p>' +
-              statusBanner + gridCard + importCard + manualCard + dangerCard +
+              statusBanner + remediationCard + gridCard + importCard + manualCard + dangerCard +
               renderPileEditModal(typeOptions) +
             '</div>';
           }
@@ -7005,6 +7104,127 @@ export default async function SolTrendApp() {
           // else alone" fallback for a partial payload (totalTables/
           // totalModules in particular default to 0 when absent), the same
           // reason the Edit Project modal always sends every field it owns.
+          // REMEDIATION METHODS - per-project approved list of ways a
+          // refusal gets closed out (Cut & Punch, Drill & Redrive, etc.),
+          // managed here and required when resolving a refusal in the
+          // Refusals tab. Stored as a plain JSON string array on the
+          // project, same pattern as RackingProfile.pileTypeSpecs.
+          function remediationMethodsFor(project) {
+            try { return JSON.parse((project && project.remediationMethods) || '[]'); } catch (e) { return []; }
+          }
+          async function saveRemediationMethods(methods) {
+            const project = state.currentProject;
+            if (!project) return;
+            const prev = project.remediationMethods;
+            project.remediationMethods = JSON.stringify(methods);
+            render();
+            try {
+              const response = await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 'project', companyId: state.companyId, data: { id: project.id, remediationMethods: JSON.stringify(methods) } })
+              });
+              if (!response.ok) {
+                const err = await response.json().catch(function() { return {}; });
+                showToast(err.error || 'Failed to save remediation methods.', 'error');
+                project.remediationMethods = prev;
+                render();
+              }
+            } catch (e) {
+              console.error('Save remediation methods error:', e);
+              showToast('Failed to save remediation methods - check your connection.', 'error');
+              project.remediationMethods = prev;
+              render();
+            }
+          }
+          function addRemediationMethod() {
+            const input = document.getElementById('newRemediationMethod');
+            const value = (input?.value || '').trim();
+            if (!value) return;
+            const methods = remediationMethodsFor(state.currentProject);
+            if (methods.some(function(m) { return m.toLowerCase() === value.toLowerCase(); })) {
+              showToast('That method is already on the list.', 'error');
+              return;
+            }
+            methods.push(value);
+            saveRemediationMethods(methods);
+          }
+          function removeRemediationMethod(idx) {
+            const methods = remediationMethodsFor(state.currentProject);
+            methods.splice(idx, 1);
+            saveRemediationMethods(methods);
+          }
+          // One-time backfill for refusals that were marked Resolved
+          // before this field existed, where the method actually used was
+          // only ever typed as free text into resolutionNotes (e.g. Glen
+          // resolving 400+ Hogan piles as "Cut & Punch" before there was
+          // anywhere structured to put that). Never guesses: a refusal
+          // only gets auto-tagged when its notes clearly name exactly ONE
+          // of the project's configured methods (every significant word
+          // in that method's label - "cut"/"punch", say - appears in the
+          // notes); anything that matches zero or more than one method is
+          // left for manual tagging via the normal resolve panel instead,
+          // which already prefills the existing notes.
+          function remediationMethodWords(label) {
+            return String(label || '').toLowerCase().replace(/&/g, ' ').split(/[^a-z0-9]+/).filter(function(w) { return w && w !== 'and'; });
+          }
+          function matchRemediationMethod(notes, methods) {
+            const normalized = String(notes || '').toLowerCase();
+            const matches = methods.filter(function(m) {
+              const words = remediationMethodWords(m);
+              return words.length > 0 && words.every(function(w) { return normalized.indexOf(w) !== -1; });
+            });
+            return matches.length === 1 ? matches[0] : null;
+          }
+          function previewRemediationBackfill() {
+            const methods = remediationMethodsFor(state.currentProject);
+            if (methods.length === 0) { showToast('Add at least one remediation method above first.', 'error'); return; }
+            const candidates = state.refusals.filter(function(r) { return r.status === 'resolved' && !r.remediationMethod; });
+            const matches = {};
+            methods.forEach(function(m) { matches[m] = []; });
+            const unmatched = [];
+            candidates.forEach(function(r) {
+              const m = matchRemediationMethod(r.resolutionNotes, methods);
+              if (m) matches[m].push(r.pileId); else unmatched.push(r.pileId);
+            });
+            state.remediationBackfillPreview = { matches: matches, unmatched: unmatched, total: candidates.length };
+            render();
+          }
+          function cancelRemediationBackfillPreview() {
+            state.remediationBackfillPreview = null;
+            render();
+          }
+          async function applyRemediationBackfill() {
+            const preview = state.remediationBackfillPreview;
+            if (!preview) return;
+            const matchedCount = preview.total - preview.unmatched.length;
+            if (!confirm('Set the remediation method on ' + matchedCount + ' resolved refusal(s) based on their existing resolution notes? ' + preview.unmatched.length + ' unmatched pile(s) will be left alone for you to tag manually.')) return;
+            const projectId = state.currentProject?.id;
+            let okCount = 0, failCount = 0;
+            for (const method of Object.keys(preview.matches)) {
+              for (const pileId of preview.matches[method]) {
+                try {
+                  const res = await fetch('/api/refusals', {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ projectId: projectId, pileId: pileId, remediationMethod: method })
+                  });
+                  if (res.ok) {
+                    okCount++;
+                    const idx = state.refusals.findIndex(function(r) { return r.pileId === pileId; });
+                    if (idx >= 0) state.refusals[idx] = Object.assign({}, state.refusals[idx], { remediationMethod: method });
+                  } else {
+                    failCount++;
+                  }
+                } catch (e) {
+                  failCount++;
+                }
+              }
+            }
+            state.remediationBackfillPreview = null;
+            render();
+            showToast('Backfilled ' + okCount + ' refusal(s)' + (failCount > 0 ? ', ' + failCount + ' failed' : '') + '.', failCount > 0 ? 'error' : 'success');
+          }
           async function applyStandardGridLayout() {
             const project = state.currentProject;
             if (!project) return;
@@ -9042,6 +9262,7 @@ export default async function SolTrendApp() {
             state.refusalListExpanded = pileId;
             state.refusalResolveStatus = status;
             state.refusalResolveNotes = (r && r.resolutionNotes) || '';
+            state.refusalResolveMethod = (r && r.remediationMethod) || '';
             render();
           }
           function cancelRefusalResolve() {
@@ -9053,8 +9274,19 @@ export default async function SolTrendApp() {
             hapticFeedback();
             const status = state.refusalResolveStatus;
             const notes = (state.refusalResolveNotes || '').trim();
+            const method = (state.refusalResolveMethod || '').trim();
             if (status !== 'open' && !notes) {
               showToast('Add a resolution note before saving.', 'error');
+              return;
+            }
+            // A remediation method is required to mark a refusal resolved
+            // (same rule the API enforces) - without it, a resolved pile
+            // on the Pile Map falls back to the muted "method not on
+            // file" color instead of the method's own, and there's no
+            // structured record of how it was actually closed out for the
+            // as-built report.
+            if (status === 'resolved' && !method) {
+              showToast('Select a remediation method before saving.', 'error');
               return;
             }
             const projectId = state.currentProject?.id || 'proj_001';
@@ -9065,6 +9297,7 @@ export default async function SolTrendApp() {
             if (idx >= 0) {
               state.refusals[idx] = Object.assign({}, state.refusals[idx], {
                 status: status,
+                remediationMethod: status === 'resolved' ? method : null,
                 resolutionNotes: status === 'open' ? '' : notes,
                 resolvedBy: status === 'open' ? null : state.currentUser.name,
                 resolvedAt: status === 'open' ? null : Date.now()
@@ -9077,7 +9310,7 @@ export default async function SolTrendApp() {
               const res = await fetch('/api/refusals', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ projectId: projectId, pileId: pileId, status: status, resolutionNotes: notes, resolvedBy: state.currentUser.id })
+                body: JSON.stringify({ projectId: projectId, pileId: pileId, status: status, resolutionNotes: notes, remediationMethod: status === 'resolved' ? method : null, resolvedBy: state.currentUser.id })
               });
               if (!res.ok) {
                 const err = await res.json().catch(function() { return {}; });
@@ -9126,13 +9359,23 @@ export default async function SolTrendApp() {
                     return '<button onclick="openRefusalResolvePanel(\\'' + r.pileId + '\\', \\'' + a.status + '\\')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium ' +
                       (isActive ? 'bg-amber-500 text-black' : 'bg-slate-700 hover:bg-slate-600 text-slate-200') + '">' + a.label + '</button>';
                   }).join('');
-                  const resolutionBlock = (r.status !== 'open' && r.resolutionNotes)
-                    ? '<div class="mt-2 bg-slate-900/60 border border-slate-700 rounded-lg p-2.5"><p class="text-[10px] text-slate-400 uppercase mb-1">Resolution</p><p class="text-sm text-slate-200">' + r.resolutionNotes + '</p>' +
+                  const resolutionBlock = (r.status !== 'open' && (r.resolutionNotes || r.remediationMethod))
+                    ? '<div class="mt-2 bg-slate-900/60 border border-slate-700 rounded-lg p-2.5">' +
+                      (r.status === 'resolved' ? '<p class="text-[10px] text-slate-400 uppercase mb-1">Resolution <span class="normal-case text-slate-300">&middot; ' + (r.remediationMethod ? escapeHtml(r.remediationMethod) : 'method not on file') + '</span></p>' : '<p class="text-[10px] text-slate-400 uppercase mb-1">Resolution</p>') +
+                      (r.resolutionNotes ? '<p class="text-sm text-slate-200 whitespace-pre-wrap">' + escapeHtml(r.resolutionNotes) + '</p>' : '') +
                       (r.resolvedBy ? '<p class="text-xs text-slate-500 mt-1">by ' + r.resolvedBy + (r.resolvedAt ? ' · ' + timeAgo(r.resolvedAt) : '') + '</p>' : '') + '</div>'
                     : '';
+                  const resolveMethods = (function() { try { return JSON.parse(state.currentProject?.remediationMethods || '[]'); } catch (e) { return []; } })();
+                  const methodSelectHtml = resolveMethods.length === 0
+                    ? '<p class="text-xs text-amber-400 mb-2">No remediation methods configured for this project yet - add one in <a onclick="state.settingsTab=\\'pileLayout\\'; navigateTo(\\'settings\\');" class="underline cursor-pointer">Settings -&gt; Pile Layout</a> before resolving.</p>'
+                    : '<select onchange="state.refusalResolveMethod=this.value" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm mb-2">' +
+                        '<option value="">Select remediation method&hellip;</option>' +
+                        resolveMethods.map(function(m) { return '<option value="' + escapeHtml(m) + '"' + (state.refusalResolveMethod === m ? ' selected' : '') + '>' + escapeHtml(m) + '</option>'; }).join('') +
+                      '</select>';
                   const panel = state.refusalListExpanded === r.pileId
                     ? '<div class="mt-3 bg-slate-900/60 border border-amber-500/40 rounded-lg p-3">' +
                         '<p class="text-xs text-slate-300 mb-2">' + (state.refusalResolveStatus === 'open' ? 'Reopen this refusal?' : 'Mark as ' + (state.refusalResolveStatus === 'resolved' ? 'Resolved' : 'Redesign Required') + ':') + '</p>' +
+                        (state.refusalResolveStatus === 'resolved' ? methodSelectHtml : '') +
                         (state.refusalResolveStatus !== 'open'
                           ? '<textarea oninput="state.refusalResolveNotes=this.value" rows="2" placeholder="What was done to close this out..." class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm resize-none mb-2">' + (state.refusalResolveNotes || '') + '</textarea>'
                           : '') +

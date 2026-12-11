@@ -278,6 +278,11 @@ export async function POST(request: NextRequest) {
           // explicit null (the modal's field left blank) means "go back to
           // falling back on totalModules".
           if (data.modulesProcured !== undefined) projectUpdateData.modulesProcured = data.modulesProcured
+          // Same guard - Settings -> Pile Layout's remediation-methods
+          // editor sends only { id, remediationMethods }, so every other
+          // fixed field above comes through as undefined and Prisma leaves
+          // it alone; only touch it when a save actually includes it.
+          if (data.remediationMethods !== undefined) projectUpdateData.remediationMethods = data.remediationMethods
           if (data.totalRows !== undefined && data.pilesPerRow !== undefined) {
             projectUpdateData.totalRows = data.totalRows
             projectUpdateData.pilesPerRow = data.pilesPerRow
