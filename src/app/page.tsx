@@ -281,9 +281,7 @@ export default async function SolTrendApp() {
               weekly: localDateStr(Date.now()),
               monthly: new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0'),
               qcStart: localDateStr(Date.now() - 7 * 24 * 60 * 60 * 1000),
-              qcEnd: localDateStr(Date.now()),
-              refusalStart: localDateStr(Date.now() - 30 * 24 * 60 * 60 * 1000),
-              refusalEnd: localDateStr(Date.now())
+              qcEnd: localDateStr(Date.now())
             },
             // Opt-in "include photos" checkboxes for Weekly/Monthly (QC and
             // Refusal always include their own scoped photos automatically -
@@ -2557,11 +2555,7 @@ export default async function SolTrendApp() {
                   '<button onclick="generatePileStatusReport()" class="w-full py-2.5 bg-cyan-500 hover:bg-cyan-400 text-white rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('download', 'w-4 h-4') + ' Export PDF</button>' +
                 '</div>' +
                 '<div class="card rounded-xl p-5">' +
-                  '<div class="flex items-center gap-3 mb-4">' + icon('alert-triangle', 'w-8 h-8 text-orange-400') + '<div><h3 class="font-display font-semibold text-white">Refusal Report</h3><p class="text-xs text-slate-400">Refusal analysis</p></div></div>' +
-                  '<div class="grid grid-cols-2 gap-2 mb-3">' +
-                    '<div><label class="text-xs text-slate-400 mb-1 block">Start</label>' + calendarField('reportDates.refusalStart') + '</div>' +
-                    '<div><label class="text-xs text-slate-400 mb-1 block">End</label>' + calendarField('reportDates.refusalEnd') + '</div>' +
-                  '</div>' +
+                  '<div class="flex items-center gap-3 mb-4">' + icon('alert-triangle', 'w-8 h-8 text-orange-400') + '<div><h3 class="font-display font-semibold text-white">Refusal Report</h3><p class="text-xs text-slate-400">Refusal analysis - current state, like Pile Status</p></div></div>' +
                   '<div class="flex items-center justify-between mb-2"><label class="text-xs text-slate-400">Include</label>' + (refusalAllOn ? '' : '<button onclick="setRefusalReportStatusAll()" class="text-xs font-medium text-orange-400 hover:text-orange-300">Select all</button>') + '</div>' +
                   refusalCheckboxGroup +
                   refusalMethodGroup +
@@ -4595,8 +4589,6 @@ export default async function SolTrendApp() {
           }
 
           function generateRefusalReport() {
-            const startDate = state.reportDates.refusalStart;
-            const endDate = state.reportDates.refusalEnd;
             const project = state.currentProject;
             // Status/method filter (Glen: "toggle any combination of
             // refusals for the refusal report") - same idea as the Punch
@@ -4608,12 +4600,16 @@ export default async function SolTrendApp() {
             const refusalStatusSel = state.reportOptions.refusalStatuses;
             const refusalReportMethods = remediationMethodsFor(project);
             const refusalMethodsOff = state.reportOptions.refusalMethodsOff || {};
-            // Previously ignored any notion of a date range entirely - every
-            // number here was the company's all-time refusal history. Now
-            // scoped the same way the QC report already was.
+            // No date range on this report (removed - Glen: "There's really
+            // no need for it"). It briefly had one, scoped the same way as
+            // QC, but every refusal on a project can land on one bulk-logged
+            // day (Hogan Solar's entire 623 sit on 2026-10-31), so the
+            // report's default 30-day window meant the map came back blank
+            // no matter which Status/Method boxes were picked, with nothing
+            // telling the user why. Current-state-only, like Pile Status
+            // Report already is, sidesteps that entirely: every refusal on
+            // file is in scope, filtered only by Status/Method.
             const rangeRefusals = state.refusals.filter(function(r) {
-              const d = localDateStr(r.timestamp);
-              if (d < startDate || d > endDate) return false;
               const status = r.status || 'open';
               if (!refusalStatusSel[status]) return false;
               if (status === 'resolved' && refusalReportMethods.length > 0) {
@@ -4622,22 +4618,11 @@ export default async function SolTrendApp() {
               }
               return true;
             });
-            // A blank grey map reads as broken, but it's the correct
-            // result whenever the date range genuinely has nothing in it -
-            // this project's refusals can all sit on one bulk-logged day
-            // (Glen: "Every report I've run for refusals comes back with a
-            // blank grey map no matter which combination of selections I
-            // make" - turned out every one of Hogan's 623 refusals was
-            // logged on 2026-10-31, well outside the report's default
-            // 30-day window, so no combination of Status/Method checkboxes
-            // could ever show anything without first widening the date
-            // range). Surface that explicitly instead of leaving the map
-            // to just sit there empty with no explanation.
-            const allRefusalDates = state.refusals.map(function(r) { return localDateStr(r.timestamp); }).filter(Boolean).sort();
+            // Blank map now only ever means one thing - explain which.
             const refusalRangeEmptyNotice = rangeRefusals.length > 0 ? null : (
-              allRefusalDates.length === 0
+              state.refusals.length === 0
                 ? 'No refusals have been logged for this project yet.'
-                : 'No refusals fall in ' + parseLocalDate(startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' - ' + parseLocalDate(endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' with the current Status/Method selections. This project\\'s refusals on file run ' + parseLocalDate(allRefusalDates[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' - ' + parseLocalDate(allRefusalDates[allRefusalDates.length - 1]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' - widen the date range above to include them.'
+                : 'No refusals match the current Status/Method selections above.'
             );
             const refusalReportScopeText = (function() {
               const STATUS_LABEL = { open: 'Open', redesign_required: 'Redesign Required', resolved: 'Resolved' };
@@ -4758,18 +4743,23 @@ export default async function SolTrendApp() {
               return rangeRefusals.length + ' refusal' + (rangeRefusals.length === 1 ? '' : 's') + ' logged in this range, averaging ' + avgShortfallReport + '" short of target depth' + reasonText + bigText + '.';
             })();
             // Always included, no opt-in checkbox - same reasoning as QC's
-            // qcPhotos above: scoped to buildGalleryPhotos' source==='refusal'
-            // (photos actually attached to a refusal record), not every
-            // photo on the project in this window.
-            const refusalPhotos = buildGalleryPhotos()
-              .filter(function(p) { return p.source === 'refusal' && p.date >= startDate && p.date <= endDate; })
-              .map(function(p) { return { url: toAbsolutePhotoUrl(p.url), label: p.label }; });
+            // qcPhotos above. Built straight from rangeRefusals (the
+            // Status/Method-filtered set) rather than a date-bounded
+            // buildGalleryPhotos() scan, since there's no date window left
+            // to bound it by.
+            const refusalPhotos = [];
+            rangeRefusals.forEach(function(r) {
+              (r.photos || []).forEach(function(p) {
+                if (!p.key) return;
+                refusalPhotos.push({ url: toAbsolutePhotoUrl(p.url), label: 'Refusal ' + r.pileId });
+              });
+            });
 
             const reportContent = \`
               <!DOCTYPE html>
               <html>
               <head>
-                <title>\${project?.name || 'Project'} - Refusal Report - \${startDate} to \${endDate}</title>
+                <title>\${project?.name || 'Project'} - Refusal Report - \${localDateStr(Date.now())}</title>
                 <style>
                   body { font-family: Arial, sans-serif; padding: 40px; color: #1e293b; }
                   .header { text-align: center; margin-bottom: 30px; border-bottom: 2px solid #007852; padding-bottom: 20px; }
@@ -4799,7 +4789,7 @@ export default async function SolTrendApp() {
               <body>
                 <div class="header">
                   \${reportBrandHtmlCentered('Refusal Analysis Report')}
-                  <p>\${project?.name || 'SolTrend Pro'} | \${parseLocalDate(startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - \${parseLocalDate(endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
+                  <p>\${project?.name || 'SolTrend Pro'} | \${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
                   <p style="font-size:11px;color:#64748b;">Scope: \${refusalReportScopeText}</p>
                   <p style="font-size:12px;color:#f97316;font-weight:600;">\${reportScheduleLineText(project)}</p>
                 </div>
@@ -4820,7 +4810,7 @@ export default async function SolTrendApp() {
                   <h2>Refusal Map</h2>
                   \${refusalRangeEmptyNotice ? '<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:12px 16px;margin-bottom:12px;font-size:13px;color:#9a3412;">' + refusalRangeEmptyNotice + '</div>' : ''}
                   \${reportPileGrid(refusalLayoutRows, refusalCellStatus, refusalMapLegend)}
-                  <p class="note">Reflects the Status/Method selections and date range above - Scope: \${refusalReportScopeText}.</p>
+                  <p class="note">Reflects the Status/Method selections above - Scope: \${refusalReportScopeText}.</p>
                 </div>
                 <div class="section">
                   <h2>Refusals by Reason</h2>
@@ -10437,8 +10427,6 @@ export default async function SolTrendApp() {
             'reportDates.monthly': { maxToday: true, compact: true, monthOnly: true },
             'reportDates.qcStart': { maxToday: true, compact: true },
             'reportDates.qcEnd': { maxToday: true, compact: true },
-            'reportDates.refusalStart': { maxToday: true, compact: true },
-            'reportDates.refusalEnd': { maxToday: true, compact: true },
             'milestonePlannedStart': { compact: true },
             'milestonePlannedEnd': { compact: true },
             'milestoneActualStart': { maxToday: true, compact: true },
@@ -10455,17 +10443,16 @@ export default async function SolTrendApp() {
           // matching exactly what that field's own report actually pulls,
           // so the dot never promises data the report then shows as empty.
           // Daily/Weekly pull from every log source (see generateDailyReport/
-          // generateWeeklyReport); QC and Refusal are scoped to just their
-          // own record type (see generateQCReport/generateRefusalReport).
-          // Everything else (production entry date, milestones, COI expiry,
-          // etc.) isn't a report field and gets no dots at all.
+          // generateWeeklyReport); QC is scoped to just inspections (see
+          // generateQCReport). Refusal Report has no date field anymore -
+          // it's current-state-only, like Pile Status Report. Everything
+          // else (production entry date, milestones, COI expiry, etc.)
+          // isn't a report field and gets no dots at all.
           const REPORT_CALENDAR_SOURCES = {
             'reportDates.daily': 'activity',
             'reportDates.weekly': 'activity',
             'reportDates.qcStart': 'inspections',
-            'reportDates.qcEnd': 'inspections',
-            'reportDates.refusalStart': 'refusals',
-            'reportDates.refusalEnd': 'refusals'
+            'reportDates.qcEnd': 'inspections'
           };
           // Built once per calendar render (not re-scanned per day cell) -
           // on a project with thousands of inspections/refusals, filtering
