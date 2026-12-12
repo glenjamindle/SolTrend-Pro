@@ -2947,6 +2947,34 @@ export default async function SolTrendApp() {
             });
             return items;
           }
+          // The Pile Status, Refusal, and QC reports are specifically
+          // about piles and refusals - Glen: "that has nothing to do with
+          // refusals or piles, that should stay on the punch list report
+          // and the daily/weekly/monthly" (about projectAttentionItems'
+          // RFI/submittal/punch items showing up here). Those three
+          // reports' Needs Attention box uses this instead: only
+          // pile/refusal-level exceptions - open refusals, piles marked
+          // Redesign Required, and failed inspections - never project-
+          // level RFI/submittal/punch items. Not date-scoped, same as
+          // projectAttentionItems and QC's own qcStuckFails below: this is
+          // about what's outstanding right now, not what happened in a
+          // selected range.
+          function pileAttentionItems(project) {
+            const items = [];
+            const openRefusals = state.refusals.filter(function(r) { return (r.status || 'open') === 'open'; });
+            const redesignPiles = state.refusals.filter(function(r) { return r.status === 'redesign_required'; });
+            const failedInspections = state.inspections.filter(function(i) { return i.status === 'fail'; });
+            if (openRefusals.length > 0) {
+              items.push(openRefusals.length + ' pile' + (openRefusals.length === 1 ? ' has' : 's have') + ' an open refusal awaiting resolution: ' + openRefusals.slice(0, 5).map(function(r) { return r.pileId; }).join(', ') + (openRefusals.length > 5 ? ' (+' + (openRefusals.length - 5) + ' more)' : '') + '.');
+            }
+            if (redesignPiles.length > 0) {
+              items.push(redesignPiles.length + ' pile' + (redesignPiles.length === 1 ? ' is' : 's are') + ' marked Redesign Required: ' + redesignPiles.slice(0, 5).map(function(r) { return r.pileId; }).join(', ') + (redesignPiles.length > 5 ? ' (+' + (redesignPiles.length - 5) + ' more)' : '') + '.');
+            }
+            if (failedInspections.length > 0) {
+              items.push(failedInspections.length + ' pile' + (failedInspections.length === 1 ? '' : 's') + ' failed QC with no passing re-inspection on record: ' + failedInspections.slice(0, 5).map(function(i) { return i.pileId; }).join(', ') + (failedInspections.length > 5 ? ' (+' + (failedInspections.length - 5) + ' more)' : '') + '.');
+            }
+            return items;
+          }
           // Richer schedule info for a report banner: current phase + %
           // complete and the real finish-date timing (scheduleTiming), next
           // to the on_track/at_risk/behind badge every report already
@@ -4101,18 +4129,20 @@ export default async function SolTrendApp() {
 
             const meterColor = function(rate) { return rate >= 90 ? '#22c55e' : rate >= 70 ? '#eda100' : '#ef4444'; };
 
-            // Needs Attention: open project-level RFI/submittal/punch issues,
-            // plus any pile currently showing a failed inspection. Inspection
-            // is upserted one-per-pile (see pile-qaqc-import route), so a
+            // Needs Attention: any pile currently showing a failed
+            // inspection - and only that. This report is specifically
+            // about piles/QC, so (per Glen) it does NOT pull in project-
+            // level RFI/submittal/punch issues the way Daily/Weekly/
+            // Monthly do - those belong on the punch list and
+            // daily/weekly/monthly reports, not here. Inspection is
+            // upserted one-per-pile (see pile-qaqc-import route), so a
             // 'fail' status IS the current, unresolved state for that pile -
             // there's no separate history of an older fail getting superseded
             // by a later pass to check against.
             const qcStuckFails = state.inspections.filter(function(i) { return i.status === 'fail'; });
-            const qcAttentionItems = projectAttentionItems(project).concat(
-              qcStuckFails.length > 0
-                ? ['Pile' + (qcStuckFails.length === 1 ? '' : 's') + ' ' + qcStuckFails.slice(0, 5).map(function(i) { return i.pileId; }).join(', ') + (qcStuckFails.length > 5 ? ' (+' + (qcStuckFails.length - 5) + ' more)' : '') + ' failed QC with no passing re-inspection on record.']
-                : []
-            );
+            const qcAttentionItems = qcStuckFails.length > 0
+              ? ['Pile' + (qcStuckFails.length === 1 ? '' : 's') + ' ' + qcStuckFails.slice(0, 5).map(function(i) { return i.pileId; }).join(', ') + (qcStuckFails.length > 5 ? ' (+' + (qcStuckFails.length - 5) + ' more)' : '') + ' failed QC with no passing re-inspection on record.']
+              : [];
 
             // Narrative summary - same idea as the Daily/Weekly/Monthly
             // reports' auto-generated text, built from this report's own
@@ -4298,7 +4328,7 @@ export default async function SolTrendApp() {
               });
             }
 
-            const pileStatusAttentionItems = projectAttentionItems(project);
+            const pileStatusAttentionItems = pileAttentionItems(project);
             const pileStatusNarrative = (function() {
               const totalPiles = project?.totalPiles || 0;
               const completionPct = totalPiles > 0 ? Math.round(((project?.installedPiles || 0) / totalPiles) * 100) : 0;
@@ -4645,31 +4675,48 @@ export default async function SolTrendApp() {
               });
             }
 
-            // Pile map - deliberately built from state.refusals directly
-            // (every refusal ever logged for this pile), not scoped to the
-            // date range and not using getInspectionStatus(), which would
-            // hide a refusal behind a later successful re-drive. This map
-            // is a foundation-design tool: it should still show a pile
-            // that had to be redesigned around, even after it was fixed.
+            // Pile map - built from rangeRefusals (the exact same date +
+            // Status + Method selections the "Include" checkboxes above
+            // already compute for the rest of this report), colored by
+            // status the same way the live Pile Map is: open = orange,
+            // redesign required = purple, resolved = its own remediation
+            // method's color. Previously this always drew from
+            // state.refusals directly - every refusal ever logged,
+            // completely ignoring every checkbox and the date range -
+            // colored by reason instead of status, which in practice was
+            // almost always a single reason ("obstruction"), so toggling
+            // any selection visibly changed nothing (Glen: "the pile
+            // status selections do nothing and the report generates the
+            // exact same map with one color").
             const refusalLayoutRows = reportLayoutRows();
             const refusalCellStatus = function(p) {
               if (p.skip) return { skip: true };
-              const ref = state.refusals.find(function(r) { return r.pileId === p.pileId; });
+              const ref = rangeRefusals.find(function(r) { return r.pileId === p.pileId; });
               if (!ref) return { color: '#e2e8f0' };
-              const idx = REFUSAL_REASON_ORDER.indexOf(ref.reason || 'other');
-              return { color: reportColorFor(idx >= 0 ? idx : REFUSAL_REASON_ORDER.length - 1) };
+              const status = ref.status || 'open';
+              if (status === 'resolved') return { color: remediationColorFor(ref.remediationMethod, project) };
+              if (status === 'redesign_required') return { color: REPORT_STATUS_COLORS.redesign };
+              return { color: REPORT_STATUS_COLORS.refusal };
             };
-            const refusalMapLegend = REFUSAL_REASON_ORDER.map(function(reason, idx) {
-              return { label: reason, color: reportColorFor(idx) };
-            }).concat([{ label: 'No refusal', color: '#e2e8f0' }]);
+            const refusalMapLegend = [
+              { label: 'Open', color: REPORT_STATUS_COLORS.refusal },
+              { label: 'Redesign Required', color: REPORT_STATUS_COLORS.redesign },
+            ].concat(refusalReportMethods.map(function(m) {
+              return { label: m, color: remediationColorFor(m, project) };
+            })).concat([{ label: 'No refusal in range', color: '#e2e8f0' }]);
 
-            // Needs Attention: open project-level RFI/submittal/punch issues,
-            // plus any large-shortfall refusal (48"+) that hasn't since been
-            // resolved by a real follow-up inspection (getInspectionStatus()
-            // checks Inspection before falling back to Refusal, so it still
-            // reads 'refusal' here only when nothing has superseded it).
+            // Needs Attention: any large-shortfall refusal (48"+) that
+            // hasn't since been resolved by a real follow-up inspection
+            // (getInspectionStatus() checks Inspection before falling back
+            // to Refusal, so it still reads 'refusal' here only when
+            // nothing has superseded it), on top of the same open-refusal/
+            // redesign-required items the Pile Status Report surfaces.
+            // This report is specifically about refusals, so (per Glen) it
+            // does NOT pull in project-level RFI/submittal/punch issues -
+            // those belong on the punch list and daily/weekly/monthly
+            // reports, not here.
             const refusalAttentionItems = (function() {
-              const items = projectAttentionItems(project);
+              const items = pileAttentionItems(project);
               const unresolvedBigShortfalls = rangeRefusals.filter(function(r) {
                 const shortfall = (r.targetDepth || 72) - (r.achievedDepth || 0);
                 // 'refusal' (still open) and 'redesign' (engineering
@@ -4755,7 +4802,7 @@ export default async function SolTrendApp() {
                 <div class="section">
                   <h2>Refusal Map</h2>
                   \${reportPileGrid(refusalLayoutRows, refusalCellStatus, refusalMapLegend)}
-                  <p class="note">Shows every pile with a refusal on record, across the project's full history - not limited to the date range above.</p>
+                  <p class="note">Reflects the Status/Method selections and date range above - Scope: \${refusalReportScopeText}.</p>
                 </div>
                 <div class="section">
                   <h2>Refusals by Reason</h2>
