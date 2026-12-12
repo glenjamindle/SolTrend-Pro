@@ -1134,22 +1134,19 @@ export default async function SolTrendApp() {
           // swatches. Only a method that genuinely isn't in the project's
           // list at all (orphaned/renamed data) reads as gray - that's an
           // honest "unknown," not a bug.
-          window.__RCF_DEBUG__ = window.__RCF_DEBUG__ || {};
           function remediationColorFor(method, project) {
-            if (!method) { console.warn('[RCF]', JSON.stringify(method), 'falsy method -> gray'); return '#64748b'; }
+            if (!method) return '#64748b';
             project = project || state.currentProject;
             const overrides = remediationColorOverridesFor(project);
-            if (overrides[method]) { if (!window.__RCF_DEBUG__[method]) { window.__RCF_DEBUG__[method]=1; console.warn('[RCF]', method, 'override ->', overrides[method]); } return overrides[method]; }
+            if (overrides[method]) return overrides[method];
             const methods = remediationMethodsFor(project);
             let idx = methods.indexOf(method);
             if (idx < 0) {
               const norm = normalizeMethodKey(method);
               idx = methods.findIndex(function(m) { return normalizeMethodKey(m) === norm; });
             }
-            if (idx < 0) { if (!window.__RCF_DEBUG__[method]) { window.__RCF_DEBUG__[method]=1; console.warn('[RCF]', JSON.stringify(method), 'not found in', JSON.stringify(methods), '-> gray'); } return '#64748b'; }
-            const hex = REMEDIATION_SWATCHES[idx % REMEDIATION_SWATCHES.length].hex;
-            if (!window.__RCF_DEBUG__[method]) { window.__RCF_DEBUG__[method]=1; console.warn('[RCF]', method, 'idx', idx, '->', hex); }
-            return hex;
+            if (idx < 0) return '#64748b';
+            return REMEDIATION_SWATCHES[idx % REMEDIATION_SWATCHES.length].hex;
           }
           // Lightweight, browser-side port of the dataviz skill's
           // unsimulated-vision check (OKLab Delta E x100, >=15 floor -
