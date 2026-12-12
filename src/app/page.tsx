@@ -292,7 +292,15 @@ export default async function SolTrendApp() {
             // punchStatuses defaults to every status on, so the Punch List
             // Report's first run is already "all items regardless of
             // status" with no setup required.
-            reportOptions: { weeklyPhotos: false, monthlyPhotos: false, punchStatuses: { open: true, in_progress: true, resolved: true } },
+            // refusalStatuses: which of a refusal's own three states
+            // (open/redesign_required/resolved) the Refusal Report
+            // includes - same pattern as punchStatuses below.
+            // refusalMethodsOff: sparse {methodIndex: true} of which
+            // configured remediation methods are EXCLUDED from a
+            // resolved refusal's inclusion - inverted (an "off" set)
+            // rather than an "on" set so a newly-added method is
+            // included by default without this needing to track it.
+            reportOptions: { weeklyPhotos: false, monthlyPhotos: false, punchStatuses: { open: true, in_progress: true, resolved: true }, refusalStatuses: { open: true, redesign_required: true, resolved: true }, refusalMethodsOff: {} },
             companyId: null,
             company: null,
             // Set true only when the initial loadSettings() call itself
@@ -421,7 +429,12 @@ export default async function SolTrendApp() {
             // CALENDAR_CONFIG/calendarField block near renderProduction.
             calendarOpenField: null, calendarCursor: null,
             isListening: false,
-            heatmap: { zoom: 1, totalRows: 50, pilesPerRow: 30, search: '' },
+            // methodFilter: sparse {methodIndex: true} of which
+            // configured remediation methods are toggled on in the
+            // Pile Map's filter row; redesignFilter is the separate
+            // Redesign Required toggle alongside them. Empty/all-false
+            // means no filter - show everything, same as today.
+            heatmap: { zoom: 1, totalRows: 50, pilesPerRow: 30, search: '', methodFilter: {}, redesignFilter: false },
             notifications: [], unreadCount: 0, notifPanelOpen: false,
             delays: [],
             delayDate: localDateStr(Date.now()), delayReason: null, delayHours: '', delayDescription: '',
@@ -1065,23 +1078,123 @@ export default async function SolTrendApp() {
           // chip in Settings -> Pile Layout (see remediationCard); that
           // choice is saved per-method in Project.remediationColors and
           // takes priority over the position-based default.
+          // 15 named swatches to choose from (Glen asked for "way more
+          // choices... maybe like 15"). The first three (Blue, Bronze,
+          // Magenta) are the ones validated earlier against this map's
+          // fixed status colors (pass green #22c55e, fail red #ef4444,
+          // open-refusal orange #f97316, redesign purple #a855f7) - all-
+          // pairs OKLab Delta E, CVD-simulated and not, every check PASS.
+          // The dataviz skill's validator (scripts/validate_palette.js)
+          // confirms no set of hues clears the all-pairs floor much past
+          // 3-4 slots without re-stepping onto already-used values - true
+          // of this exact 15 too (plenty of neighboring pairs in it sit
+          // under the 15-point "tell apart at a glance" floor, e.g.
+          // Olive/Moss at 4.8, Crimson/Rust at 6.5). So this is a CHOICE
+          // of individually-checked colors (each clears the lightness
+          // band, chroma floor, and gamut), not a guarantee every pair of
+          // them is distinguishable - remediationColorWarning() below
+          // checks the colors actually in use on THIS project (usually
+          // 3-5 of the 15, not all 15 at once) and flags a close pair
+          // live, which is the realistic version of "validate before
+          // shipping" when the user is the one picking from a palette
+          // rather than a fixed, pre-ordered set.
           const REMEDIATION_SWATCHES = [
             { hex: '#0c65af', name: 'Blue' },
-            { hex: '#7e4f04', name: 'Bronze' },
+            { hex: '#362ac1', name: 'Indigo' },
+            { hex: '#6209b0', name: 'Violet' },
+            { hex: '#7a0c87', name: 'Plum' },
             { hex: '#a9177e', name: 'Magenta' },
+            { hex: '#8f0d37', name: 'Crimson' },
+            { hex: '#892408', name: 'Rust' },
+            { hex: '#7e4f04', name: 'Bronze' },
+            { hex: '#8d6803', name: 'Olive' },
+            { hex: '#716c04', name: 'Moss' },
+            { hex: '#375808', name: 'Forest' },
+            { hex: '#0a693c', name: 'Emerald' },
+            { hex: '#099884', name: 'Teal' },
+            { hex: '#05a2ad', name: 'Cyan' },
+            { hex: '#0083a9', name: 'Sky' },
           ];
           function remediationColorOverridesFor(project) {
             try { return JSON.parse((project && project.remediationColors) || '{}'); } catch (e) { return {}; }
           }
+          // Loose match for a method name against the project's configured
+          // list - trims and case-folds so a stray space or a typed-vs-
+          // selected case difference between a refusal's recorded
+          // remediationMethod and the current methods list still finds its
+          // color instead of falling through to gray.
+          function normalizeMethodKey(s) {
+            return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+          }
+          // method's color: an explicit per-method override (set via the
+          // swatch picker in Settings -> Pile Layout) always wins; failing
+          // that, a method gets a color by its position in the project's
+          // list, wrapping through the 15 swatches rather than ever
+          // falling back to gray just because there are more methods than
+          // swatches. Only a method that genuinely isn't in the project's
+          // list at all (orphaned/renamed data) reads as gray - that's an
+          // honest "unknown," not a bug.
           function remediationColorFor(method, project) {
             if (!method) return '#64748b';
             project = project || state.currentProject;
             const overrides = remediationColorOverridesFor(project);
             if (overrides[method]) return overrides[method];
             const methods = remediationMethodsFor(project);
-            const idx = methods.indexOf(method);
-            if (idx < 0 || idx >= REMEDIATION_SWATCHES.length) return '#64748b';
-            return REMEDIATION_SWATCHES[idx].hex;
+            let idx = methods.indexOf(method);
+            if (idx < 0) {
+              const norm = normalizeMethodKey(method);
+              idx = methods.findIndex(function(m) { return normalizeMethodKey(m) === norm; });
+            }
+            if (idx < 0) return '#64748b';
+            return REMEDIATION_SWATCHES[idx % REMEDIATION_SWATCHES.length].hex;
+          }
+          // Lightweight, browser-side port of the dataviz skill's
+          // unsimulated-vision check (OKLab Delta E x100, >=15 floor -
+          // scripts/validate_palette.js's "normal-vision floor") so the
+          // swatch picker can warn in real time about a pair Glen actually
+          // has configured, without shipping the CVD simulation matrices
+          // into the client bundle just for a live hint.
+          function oklabDeltaE(hexA, hexB) {
+            function toLin(hex) {
+              hex = hex.replace('#', '');
+              return [0, 2, 4].map(function(i) {
+                const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+                return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+              });
+            }
+            function toOklab(rgb) {
+              const l = Math.cbrt(0.4122214708 * rgb[0] + 0.5363325363 * rgb[1] + 0.0514459929 * rgb[2]);
+              const m = Math.cbrt(0.2119034982 * rgb[0] + 0.6806995451 * rgb[1] + 0.1073969566 * rgb[2]);
+              const s = Math.cbrt(0.0883024619 * rgb[0] + 0.2817188376 * rgb[1] + 0.6299787005 * rgb[2]);
+              return [
+                0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+              ];
+            }
+            const a = toOklab(toLin(hexA)), b = toOklab(toLin(hexB));
+            return 100 * Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+          }
+          const REMEDIATION_SIMILARITY_FLOOR = 15;
+          // Checks only the colors actually assigned to THIS project's
+          // configured methods (plus the fixed redesign-required purple),
+          // not all 15 swatches - the realistic version of "validate
+          // before shipping" for a user-driven picker. Returns a list of
+          // {a, b} name pairs that are too close to tell apart.
+          function remediationColorWarnings(project) {
+            project = project || state.currentProject;
+            const methods = remediationMethodsFor(project);
+            const entries = methods.map(function(m) { return { name: m, hex: remediationColorFor(m, project) }; });
+            entries.push({ name: 'Redesign Required', hex: '#a855f7' });
+            const warnings = [];
+            for (let i = 0; i < entries.length; i++) {
+              for (let j = i + 1; j < entries.length; j++) {
+                if (oklabDeltaE(entries[i].hex, entries[j].hex) < REMEDIATION_SIMILARITY_FLOOR) {
+                  warnings.push({ a: entries[i].name, b: entries[j].name });
+                }
+              }
+            }
+            return warnings;
           }
           // A pile's current status for the Pile Map, Pile Status Report,
           // and the pile detail modal. Used to just be pass/fail/refusal/
@@ -2373,6 +2486,37 @@ export default async function SolTrendApp() {
               punchCheckbox('in_progress', 'In Progress') +
               punchCheckbox('resolved', 'Resolved') +
             '</div>';
+            // Refusal Report status + method filters - same checkbox
+            // pattern as the Punch List's above. Glen: "I'd like to be
+            // able to toggle any combination of refusals for the refusal
+            // report." Status checkboxes are fixed, known keys (open /
+            // redesign_required / resolved - a Refusal's own three
+            // states), so they're safe to put straight into onclick like
+            // the punch list's are. The method sub-filter (only shown
+            // once Resolved is checked AND the project has methods
+            // configured) is index-based instead, same reasoning as the
+            // Pile Map's method filter and the swatch picker - a method's
+            // own text never goes into onclick markup.
+            const refusalSel = state.reportOptions.refusalStatuses;
+            const refusalAllOn = refusalSel.open && refusalSel.redesign_required && refusalSel.resolved;
+            const refusalCheckbox = function(key, label) {
+              return '<label class="flex items-center gap-2.5 text-sm text-slate-200 bg-slate-800/50 hover:bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 cursor-pointer transition-colors">' +
+                '<input type="checkbox" ' + (refusalSel[key] ? 'checked' : '') + ' onchange="setRefusalReportStatus(\\'' + key + '\\', this.checked)" class="rounded border-slate-600 bg-slate-800 text-orange-500 focus:ring-orange-500">' +
+                label +
+              '</label>';
+            };
+            const refusalCheckboxGroup = '<div class="flex flex-col gap-2 mb-2">' +
+              refusalCheckbox('open', 'Open') +
+              refusalCheckbox('redesign_required', 'Redesign Required') +
+              refusalCheckbox('resolved', 'Resolved') +
+            '</div>';
+            const refusalReportMethods = remediationMethodsFor(state.currentProject);
+            const refusalMethodsOff = state.reportOptions.refusalMethodsOff || {};
+            const refusalMethodGroup = (!refusalSel.resolved || refusalReportMethods.length === 0) ? '' :
+              '<div class="flex flex-wrap gap-1.5 mb-3 pl-1">' + refusalReportMethods.map(function(m, idx) {
+                const on = !refusalMethodsOff[idx];
+                return '<button onclick="toggleRefusalReportMethod(' + idx + ')" class="text-xs px-2 py-1 rounded-full border ' + (on ? 'border-orange-500/50 bg-orange-500/10 text-orange-300' : 'border-slate-700 bg-slate-800/50 text-slate-500') + '">' + escapeHtml(m) + '</button>';
+              }).join('') + '</div>';
             return '<div class="space-y-6 animate-fade-in">' +
               '<div class="flex items-center justify-between"><div><h1 class="font-display text-2xl font-bold text-white">Reports</h1><p class="text-slate-400">Generate and export reports</p></div></div>' +
               '<p class="text-xs text-slate-500 flex items-center gap-1.5 -mt-3"><span class="w-1.5 h-1.5 rounded-full bg-green-400 inline-block"></span> on a calendar below marks a day with data already recorded</p>' +
@@ -2418,6 +2562,9 @@ export default async function SolTrendApp() {
                     '<div><label class="text-xs text-slate-400 mb-1 block">Start</label>' + calendarField('reportDates.refusalStart') + '</div>' +
                     '<div><label class="text-xs text-slate-400 mb-1 block">End</label>' + calendarField('reportDates.refusalEnd') + '</div>' +
                   '</div>' +
+                  '<div class="flex items-center justify-between mb-2"><label class="text-xs text-slate-400">Include</label>' + (refusalAllOn ? '' : '<button onclick="setRefusalReportStatusAll()" class="text-xs font-medium text-orange-400 hover:text-orange-300">Select all</button>') + '</div>' +
+                  refusalCheckboxGroup +
+                  refusalMethodGroup +
                   '<button onclick="generateRefusalReport()" class="w-full py-2.5 bg-orange-500 hover:bg-orange-400 text-white rounded-lg font-medium text-sm flex items-center justify-center gap-2">' + icon('download', 'w-4 h-4') + ' Export PDF</button>' +
                 '</div>' +
               '</div>' +
@@ -4421,10 +4568,39 @@ export default async function SolTrendApp() {
             const startDate = state.reportDates.refusalStart;
             const endDate = state.reportDates.refusalEnd;
             const project = state.currentProject;
+            // Status/method filter (Glen: "toggle any combination of
+            // refusals for the refusal report") - same idea as the Punch
+            // List's status filter, plus a method sub-filter for resolved
+            // ones. A refusal's own status field drives it (open /
+            // redesign_required / resolved), not getInspectionStatus() -
+            // this report is specifically about refusals, including ones
+            // a later inspection has since superseded elsewhere.
+            const refusalStatusSel = state.reportOptions.refusalStatuses;
+            const refusalReportMethods = remediationMethodsFor(project);
+            const refusalMethodsOff = state.reportOptions.refusalMethodsOff || {};
             // Previously ignored any notion of a date range entirely - every
             // number here was the company's all-time refusal history. Now
             // scoped the same way the QC report already was.
-            const rangeRefusals = state.refusals.filter(function(r) { const d = localDateStr(r.timestamp); return d >= startDate && d <= endDate; });
+            const rangeRefusals = state.refusals.filter(function(r) {
+              const d = localDateStr(r.timestamp);
+              if (d < startDate || d > endDate) return false;
+              const status = r.status || 'open';
+              if (!refusalStatusSel[status]) return false;
+              if (status === 'resolved' && refusalReportMethods.length > 0) {
+                const mIdx = refusalReportMethods.indexOf(r.remediationMethod);
+                if (mIdx >= 0 && refusalMethodsOff[mIdx]) return false;
+              }
+              return true;
+            });
+            const refusalReportScopeText = (function() {
+              const STATUS_LABEL = { open: 'Open', redesign_required: 'Redesign Required', resolved: 'Resolved' };
+              const selectedKeys = Object.keys(STATUS_LABEL).filter(function(k) { return refusalStatusSel[k]; });
+              if (selectedKeys.length === 0) return 'No statuses selected';
+              const base = selectedKeys.length === 3 ? 'All Statuses' : selectedKeys.map(function(k) { return STATUS_LABEL[k]; }).join(', ');
+              if (!refusalStatusSel.resolved || refusalReportMethods.length === 0) return base;
+              const excludedCount = refusalReportMethods.filter(function(m, i) { return refusalMethodsOff[i]; }).length;
+              return excludedCount === 0 ? base : base + ' (excluding ' + excludedCount + ' resolved method' + (excludedCount === 1 ? '' : 's') + ')';
+            })();
             const avgDepth = rangeRefusals.length > 0 ? Math.round(rangeRefusals.reduce((s, r) => s + (r.achievedDepth || 0), 0) / rangeRefusals.length) : 0;
             const avgShortfallReport = rangeRefusals.length > 0 ? Math.round(rangeRefusals.reduce((s, r) => s + ((r.targetDepth || 72) - (r.achievedDepth || 0)), 0) / rangeRefusals.length) : 0;
 
@@ -4560,6 +4736,7 @@ export default async function SolTrendApp() {
                 <div class="header">
                   \${reportBrandHtmlCentered('Refusal Analysis Report')}
                   <p>\${project?.name || 'SolTrend Pro'} | \${parseLocalDate(startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - \${parseLocalDate(endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
+                  <p style="font-size:11px;color:#64748b;">Scope: \${refusalReportScopeText}</p>
                   <p style="font-size:12px;color:#f97316;font-weight:600;">\${reportScheduleLineText(project)}</p>
                 </div>
                 \${reportAttentionHtml(refusalAttentionItems)}
@@ -4631,6 +4808,18 @@ export default async function SolTrendApp() {
           function setPunchReportStatus(key, on) { state.reportOptions.punchStatuses[key] = on; render(); }
           function setPunchReportStatusAll() {
             state.reportOptions.punchStatuses = { open: true, in_progress: true, resolved: true };
+            render();
+          }
+          // Refusal Report status/method filters (see refusalCheckboxGroup/
+          // refusalMethodGroup above).
+          function setRefusalReportStatus(key, on) { state.reportOptions.refusalStatuses[key] = on; render(); }
+          function setRefusalReportStatusAll() {
+            state.reportOptions.refusalStatuses = { open: true, redesign_required: true, resolved: true };
+            render();
+          }
+          function toggleRefusalReportMethod(idx) {
+            const off = state.reportOptions.refusalMethodsOff || (state.reportOptions.refusalMethodsOff = {});
+            off[idx] = !off[idx];
             render();
           }
           // Punch List Report - unlike every other report here, this one
@@ -4947,6 +5136,27 @@ export default async function SolTrendApp() {
             const term = (search || '').trim().toLowerCase();
             const isCustom = state.currentProject?.pileLayoutMode === 'custom' && state.piles && state.piles.length > 0;
             const remediationMethodsList = (function() { try { return JSON.parse(state.currentProject?.remediationMethods || '[]'); } catch (e) { return []; } })();
+            // Method filter row (Glen: "select a method from the top and
+            // the map displays only those selections... multiple
+            // selections"). methodFilter is sparse {methodIndex: true};
+            // redesignFilter is Redesign Required's own toggle alongside
+            // it. No chips active = no filtering, same as before this
+            // existed. A cell passes the filter if it's a resolved pile
+            // whose remediation method is one of the checked ones, or a
+            // redesign-required pile when that chip is checked.
+            const methodFilter = state.heatmap.methodFilter || {};
+            const redesignFilterOn = !!state.heatmap.redesignFilter;
+            const methodFilterOn = redesignFilterOn || Object.keys(methodFilter).some(function(k) { return methodFilter[k]; });
+            function passesMethodFilter(cellStatus, pileId) {
+              if (!methodFilterOn) return true;
+              if (cellStatus === 'redesign') return redesignFilterOn;
+              if (cellStatus === 'resolved') {
+                const ref = state.refusals.find(function(r) { return r.pileId === pileId; });
+                const mIdx = remediationMethodsList.indexOf(ref && ref.remediationMethod);
+                return mIdx >= 0 && !!methodFilter[mIdx];
+              }
+              return false;
+            }
             let matchCount = 0;
             let rows = '';
             let headerNote = 'Showing all ' + totalRows + ' rows';
@@ -4983,9 +5193,11 @@ export default async function SolTrendApp() {
                   if (term && isMatch) matchCount++;
                   const typeLabel = p.pileType && typeLabels[p.pileType] ? typeLabels[p.pileType] : (p.color || '');
                   const cellStatus = getInspectionStatus(p.pileId);
+                  const cellMethodIdx = cellStatus === 'resolved' ? remediationMethodsList.indexOf((state.refusals.find(function(r) { return r.pileId === p.pileId; }) || {}).remediationMethod) : -1;
                   const resolvedStyle = cellStatus === 'resolved' ? '; background:' + remediationColorFor((state.refusals.find(function(r) { return r.pileId === p.pileId; }) || {}).remediationMethod) : '';
                   const borderColor = p.color ? p.color.toLowerCase().replace(/\s+/g, '') : '';
-                  cells += '<button onclick="showPileDetails(\\'' + p.pileId + '\\')" class="heat-cell status-' + cellStatus + (term && !isMatch ? ' dimmed' : '') + '" style="width: ' + cellSize + 'px; height: ' + cellSize + 'px' + (borderColor && borderColor !== 'nocolor' ? '; border-bottom: 3px solid ' + borderColor : '') + resolvedStyle + '" title="' + p.pileId + (typeLabel ? ' · ' + typeLabel : '') + '"></button>';
+                  const isDimmed = (term && !isMatch) || !passesMethodFilter(cellStatus, p.pileId);
+                  cells += '<button onclick="showPileDetails(\\'' + p.pileId + '\\')" data-cell-status="' + cellStatus + '" data-method-idx="' + cellMethodIdx + '" class="heat-cell status-' + cellStatus + (isDimmed ? ' dimmed' : '') + '" style="width: ' + cellSize + 'px; height: ' + cellSize + 'px' + (borderColor && borderColor !== 'nocolor' ? '; border-bottom: 3px solid ' + borderColor : '') + resolvedStyle + '" title="' + p.pileId + (typeLabel ? ' · ' + typeLabel : '') + '"></button>';
                 });
                 rows += '<div class="flex items-center gap-0.5 mb-0.5"><span class="row-label w-8 text-slate-400 font-mono text-right pr-1" style="' + labelStyle + '">' + rowNum + '</span>' + cells + '</div>';
               });
@@ -4998,8 +5210,10 @@ export default async function SolTrendApp() {
                   const isMatch = !term || pileId.indexOf(term) !== -1;
                   if (term && isMatch) matchCount++;
                   const cellStatus = getInspectionStatus(pileId);
+                  const cellMethodIdx = cellStatus === 'resolved' ? remediationMethodsList.indexOf((state.refusals.find(function(r) { return r.pileId === pileId; }) || {}).remediationMethod) : -1;
                   const resolvedStyle = cellStatus === 'resolved' ? '; background:' + remediationColorFor((state.refusals.find(function(r) { return r.pileId === pileId; }) || {}).remediationMethod) : '';
-                  cells += '<button onclick="showPileDetails(\\'' + pileId + '\\')" class="heat-cell status-' + cellStatus + (term && !isMatch ? ' dimmed' : '') + '" style="width: ' + cellSize + 'px; height: ' + cellSize + 'px' + resolvedStyle + '" title="' + pileId + '"></button>';
+                  const isDimmed = (term && !isMatch) || !passesMethodFilter(cellStatus, pileId);
+                  cells += '<button onclick="showPileDetails(\\'' + pileId + '\\')" data-cell-status="' + cellStatus + '" data-method-idx="' + cellMethodIdx + '" class="heat-cell status-' + cellStatus + (isDimmed ? ' dimmed' : '') + '" style="width: ' + cellSize + 'px; height: ' + cellSize + 'px' + resolvedStyle + '" title="' + pileId + '"></button>';
                 }
                 rows += '<div class="flex items-center gap-0.5 mb-0.5"><span class="row-label w-8 text-slate-400 font-mono text-right pr-1" style="' + labelStyle + '">' + row + '</span>' + cells + '</div>';
               }
@@ -5023,20 +5237,59 @@ export default async function SolTrendApp() {
             // a given zoom level show far more of the map before that
             // internal scrollbar kicks in, instead of wasting most of a
             // tall screen on an arbitrary 60% cap.
-            return '<div class="space-y-4 animate-fade-in"><div class="flex items-center justify-between"><div><h1 class="font-display text-2xl font-bold text-white">Pile Map</h1><p class="text-slate-400">' + headerNote + '</p></div><div class="flex items-center gap-2">' + editLayoutBtn + '<button onclick="zoomOut()" class="p-2 bg-slate-700 rounded-lg text-slate-300">' + icon('zoom-out', 'w-4 h-4') + '</button><span class="text-sm text-slate-400 w-12 text-center">' + Math.round(zoom * 100) + '%</span><button onclick="zoomIn()" class="p-2 bg-slate-700 rounded-lg text-slate-300">' + icon('zoom-in', 'w-4 h-4') + '</button></div></div><div class="flex flex-wrap items-center gap-3 bg-slate-800/50 border border-slate-700 rounded-xl p-3"><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-green-500"></div><span class="text-xs text-slate-300">Passed</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-red-500"></div><span class="text-xs text-slate-300">Failed</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-orange-500"></div><span class="text-xs text-slate-300">Refusal</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-slate-500"></div><span class="text-xs text-slate-300">Not Started</span></div>' + '<div class="flex items-center gap-2"><div class="w-3 h-3 rounded" style="background:#a855f7"></div><span class="text-xs text-slate-300">Redesign Required</span></div>' + remediationMethodsList.map(function(m) { return '<div class="flex items-center gap-2"><div class="w-3 h-3 rounded" style="background:' + remediationColorFor(m) + '"></div><span class="text-xs text-slate-300">' + escapeHtml(m) + '</span></div>'; }).join('') + '<div class="flex items-center gap-2 ml-auto"><input type="text" id="pileMapSearch" value="' + (search || '') + '" oninput="filterPileMap(this.value)" placeholder="Search pile, e.g. 12-7" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs w-40">' + (term ? '<span class="text-xs text-slate-400">' + matchCount + ' match' + (matchCount === 1 ? '' : 'es') + '</span>' : '') + '</div></div><div class="bg-slate-800/50 border border-slate-700 rounded-xl p-4 overflow-x-auto overflow-y-auto max-h-[calc(100vh-254px)] lg:max-h-[calc(100vh-190px)] min-h-[240px]"><div class="inline-block">' + rows + '</div></div></div><div id="pileModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 modal-backdrop"><div class="bg-slate-800 border border-slate-700 rounded-xl max-w-sm w-full" id="pileModalContent"></div></div>';
+            return '<div class="space-y-4 animate-fade-in"><div class="flex items-center justify-between"><div><h1 class="font-display text-2xl font-bold text-white">Pile Map</h1><p class="text-slate-400">' + headerNote + '</p></div><div class="flex items-center gap-2">' + editLayoutBtn + '<button onclick="zoomOut()" class="p-2 bg-slate-700 rounded-lg text-slate-300">' + icon('zoom-out', 'w-4 h-4') + '</button><span class="text-sm text-slate-400 w-12 text-center">' + Math.round(zoom * 100) + '%</span><button onclick="zoomIn()" class="p-2 bg-slate-700 rounded-lg text-slate-300">' + icon('zoom-in', 'w-4 h-4') + '</button></div></div><div class="flex flex-wrap items-center gap-3 bg-slate-800/50 border border-slate-700 rounded-xl p-3"><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-green-500"></div><span class="text-xs text-slate-300">Passed</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-red-500"></div><span class="text-xs text-slate-300">Failed</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-orange-500"></div><span class="text-xs text-slate-300">Refusal</span></div><div class="flex items-center gap-2"><div class="w-3 h-3 rounded bg-slate-500"></div><span class="text-xs text-slate-300">Not Started</span></div>' + '<button onclick="togglePileMapRedesignFilter()" class="flex items-center gap-2 rounded px-1 -mx-1 ' + (redesignFilterOn ? 'ring-1 ring-white/70 bg-white/10' : 'hover:bg-white/5') + '"><div class="w-3 h-3 rounded" style="background:#a855f7"></div><span class="text-xs text-slate-300">Redesign Required</span></button>' + remediationMethodsList.map(function(m, idx) { const on = !!methodFilter[idx]; return '<button onclick="togglePileMapMethodFilter(' + idx + ')" class="flex items-center gap-2 rounded px-1 -mx-1 ' + (on ? 'ring-1 ring-white/70 bg-white/10' : 'hover:bg-white/5') + '"><div class="w-3 h-3 rounded" style="background:' + remediationColorFor(m) + '"></div><span class="text-xs text-slate-300">' + escapeHtml(m) + '</span></button>'; }).join('') + (methodFilterOn ? '<button onclick="clearPileMapFilters()" class="text-xs text-amber-400 hover:text-amber-300 underline">Clear filter</button>' : '') + '<div class="flex items-center gap-2 ml-auto"><input type="text" id="pileMapSearch" value="' + (search || '') + '" oninput="filterPileMap(this.value)" placeholder="Search pile, e.g. 12-7" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs w-40">' + (term ? '<span class="text-xs text-slate-400">' + matchCount + ' match' + (matchCount === 1 ? '' : 'es') + '</span>' : '') + '</div></div><div class="bg-slate-800/50 border border-slate-700 rounded-xl p-4 overflow-x-auto overflow-y-auto max-h-[calc(100vh-254px)] lg:max-h-[calc(100vh-190px)] min-h-[240px]"><div class="inline-block">' + rows + '</div></div></div><div id="pileModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 modal-backdrop"><div class="bg-slate-800 border border-slate-700 rounded-xl max-w-sm w-full" id="pileModalContent"></div></div>';
           }
 
           // Live-filters the pile map as the user types without a full
           // render() - re-rendering on every keystroke would rebuild this
           // same search input and drop focus/cursor position mid-word.
+          // Whether a cell with this status/method passes the Pile Map's
+          // method-filter row (see renderHeatMap's passesMethodFilter,
+          // which this mirrors for the fast DOM-only path below - search
+          // keystrokes restyle cells directly instead of a full render()
+          // for responsiveness, so this needs the same logic without a
+          // render).
+          function methodFilterOnNow() {
+            const methodFilter = state.heatmap.methodFilter || {};
+            return !!state.heatmap.redesignFilter || Object.keys(methodFilter).some(function(k) { return methodFilter[k]; });
+          }
+          function passesMethodFilterLive(status, methodIdx) {
+            if (!methodFilterOnNow()) return true;
+            if (status === 'redesign') return !!state.heatmap.redesignFilter;
+            if (status === 'resolved') return methodIdx >= 0 && !!(state.heatmap.methodFilter || {})[methodIdx];
+            return false;
+          }
           function filterPileMap(value) {
             state.heatmap.search = value;
             const term = value.trim().toLowerCase();
             document.querySelectorAll('.heat-cell').forEach(function(cell) {
               const pid = cell.getAttribute('title') || '';
               const match = !term || pid.indexOf(term) !== -1;
-              cell.classList.toggle('dimmed', !!term && !match);
+              const status = cell.getAttribute('data-cell-status') || '';
+              const methodIdx = parseInt(cell.getAttribute('data-method-idx') || '-1', 10);
+              const dim = (!!term && !match) || !passesMethodFilterLive(status, methodIdx);
+              cell.classList.toggle('dimmed', dim);
             });
+          }
+          // Method-filter chips above the Pile Map (Glen: "select a method
+          // from the top and the map displays only those selections...
+          // multiple selections"). Index-based, like removeRemediationMethod
+          // above, so a method's own text never has to go into an onclick
+          // string. A full render() (not the fast DOM path filterPileMap
+          // uses) is fine here - these are occasional clicks, not keystrokes.
+          function togglePileMapMethodFilter(idx) {
+            const f = state.heatmap.methodFilter || (state.heatmap.methodFilter = {});
+            f[idx] = !f[idx];
+            render();
+          }
+          function togglePileMapRedesignFilter() {
+            state.heatmap.redesignFilter = !state.heatmap.redesignFilter;
+            render();
+          }
+          function clearPileMapFilters() {
+            state.heatmap.methodFilter = {};
+            state.heatmap.redesignFilter = false;
+            render();
           }
 
           function showPileDetails(pileId) {
@@ -7112,10 +7365,10 @@ export default async function SolTrendApp() {
                 '<div class="flex flex-wrap gap-2 items-start">' + remediationMethods.map(function(m, idx) {
                   const currentColor = remediationColorFor(m);
                   const pickerOpen = state.remediationColorPickerFor === idx;
-                  const picker = !pickerOpen ? '' : '<div class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 mt-1">' +
-                    REMEDIATION_SWATCHES.map(function(s) {
+                  const picker = !pickerOpen ? '' : '<div class="grid grid-cols-5 gap-1.5 bg-slate-900 border border-slate-700 rounded-lg p-2 mt-1 w-max">' +
+                    REMEDIATION_SWATCHES.map(function(s, swatchIdx) {
                       const active = s.hex === currentColor;
-                      return '<button onclick="setRemediationColor(' + idx + ', \\'' + s.hex + '\\')" title="' + s.name + '" class="w-5 h-5 rounded-full ' + (active ? 'ring-2 ring-offset-2 ring-offset-slate-900 ring-white' : 'opacity-70 hover:opacity-100') + '" style="background:' + s.hex + '"></button>';
+                      return '<button onclick="setRemediationColor(' + idx + ', ' + swatchIdx + ')" title="' + s.name + '" class="w-5 h-5 rounded-full ' + (active ? 'ring-2 ring-offset-2 ring-offset-slate-900 ring-white' : 'opacity-70 hover:opacity-100') + '" style="background:' + s.hex + '"></button>';
                     }).join('') + '</div>';
                   return '<div class="flex flex-col">' +
                     '<span class="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-full pl-2.5 pr-1.5 py-1 text-xs text-slate-200">' +
@@ -7125,7 +7378,11 @@ export default async function SolTrendApp() {
                     '</span>' + picker +
                   '</div>';
                 }).join('') + '</div>' +
-                (remediationMethods.length > REMEDIATION_SWATCHES.length ? '<p class="text-xs text-amber-400/80">Only the first ' + REMEDIATION_SWATCHES.length + ' methods get a validated, contrasting color - any beyond that share a neutral gray on the map (still labeled by name in the legend). Keeping the color-coded list short is what keeps it readable at a glance.</p>' : '')) +
+                (function() {
+                  const warnings = remediationColorWarnings(project);
+                  if (warnings.length === 0) return '';
+                  return '<p class="text-xs text-amber-400/80">' + icon('alert-triangle', 'w-3 h-3') + ' Hard to tell apart at a glance: ' + warnings.map(function(w) { return escapeHtml(w.a) + ' / ' + escapeHtml(w.b); }).join(', ') + '. Click a dot above to pick a more distinct color.</p>';
+                })()) +
               '<div class="flex gap-2"><input type="text" id="newRemediationMethod" placeholder="e.g. Drill &amp; Redrive" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm"><button onclick="addRemediationMethod()" class="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-medium">Add</button></div>' +
               (hasRole('admin') && remediationMethods.length > 0 ? '<div class="border-t border-slate-700/50 pt-3 space-y-2">' +
                 '<p class="text-xs text-slate-400">Already-resolved refusals from before this field existed only have their method typed into the resolution notes. ' + (state.remediationBackfillPreview ? '' : '<button onclick="previewRemediationBackfill()" class="text-amber-400 hover:text-amber-300 underline">Preview a one-time backfill</button> from those notes.') + '</p>' +
@@ -7225,15 +7482,16 @@ export default async function SolTrendApp() {
             state.remediationColorPickerFor = state.remediationColorPickerFor === idx ? null : idx;
             render();
           }
-          async function setRemediationColor(idx, hex) {
+          async function setRemediationColor(idx, swatchIdx) {
             const project = state.currentProject;
             if (!project) return;
             const methods = remediationMethodsFor(project);
             const method = methods[idx];
-            if (!method) return;
+            const swatch = REMEDIATION_SWATCHES[swatchIdx];
+            if (!method || !swatch) return;
             const prev = project.remediationColors;
             const overrides = remediationColorOverridesFor(project);
-            overrides[method] = hex;
+            overrides[method] = swatch.hex;
             project.remediationColors = JSON.stringify(overrides);
             state.remediationColorPickerFor = null;
             render();
