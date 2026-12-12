@@ -4622,6 +4622,23 @@ export default async function SolTrendApp() {
               }
               return true;
             });
+            // A blank grey map reads as broken, but it's the correct
+            // result whenever the date range genuinely has nothing in it -
+            // this project's refusals can all sit on one bulk-logged day
+            // (Glen: "Every report I've run for refusals comes back with a
+            // blank grey map no matter which combination of selections I
+            // make" - turned out every one of Hogan's 623 refusals was
+            // logged on 2026-10-31, well outside the report's default
+            // 30-day window, so no combination of Status/Method checkboxes
+            // could ever show anything without first widening the date
+            // range). Surface that explicitly instead of leaving the map
+            // to just sit there empty with no explanation.
+            const allRefusalDates = state.refusals.map(function(r) { return localDateStr(r.timestamp); }).filter(Boolean).sort();
+            const refusalRangeEmptyNotice = rangeRefusals.length > 0 ? null : (
+              allRefusalDates.length === 0
+                ? 'No refusals have been logged for this project yet.'
+                : 'No refusals fall in ' + parseLocalDate(startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' - ' + parseLocalDate(endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' with the current Status/Method selections. This project\\'s refusals on file run ' + parseLocalDate(allRefusalDates[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' - ' + parseLocalDate(allRefusalDates[allRefusalDates.length - 1]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' - widen the date range above to include them.'
+            );
             const refusalReportScopeText = (function() {
               const STATUS_LABEL = { open: 'Open', redesign_required: 'Redesign Required', resolved: 'Resolved' };
               const selectedKeys = Object.keys(STATUS_LABEL).filter(function(k) { return refusalStatusSel[k]; });
@@ -4801,6 +4818,7 @@ export default async function SolTrendApp() {
                 </div>
                 <div class="section">
                   <h2>Refusal Map</h2>
+                  \${refusalRangeEmptyNotice ? '<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:12px 16px;margin-bottom:12px;font-size:13px;color:#9a3412;">' + refusalRangeEmptyNotice + '</div>' : ''}
                   \${reportPileGrid(refusalLayoutRows, refusalCellStatus, refusalMapLegend)}
                   <p class="note">Reflects the Status/Method selections and date range above - Scope: \${refusalReportScopeText}.</p>
                 </div>
