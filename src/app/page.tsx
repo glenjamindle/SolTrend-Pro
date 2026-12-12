@@ -4677,19 +4677,19 @@ export default async function SolTrendApp() {
               });
             }
 
-            // Pile map - built from rangeRefusals (the exact same date +
+            // Pile map - built from rangeRefusals (the exact same
             // Status + Method selections the "Include" checkboxes above
             // already compute for the rest of this report), colored by
             // status the same way the live Pile Map is: open = orange,
             // redesign required = purple, resolved = its own remediation
             // method's color. Previously this always drew from
             // state.refusals directly - every refusal ever logged,
-            // completely ignoring every checkbox and the date range -
-            // colored by reason instead of status, which in practice was
-            // almost always a single reason ("obstruction"), so toggling
-            // any selection visibly changed nothing (Glen: "the pile
-            // status selections do nothing and the report generates the
-            // exact same map with one color").
+            // completely ignoring every checkbox - colored by reason
+            // instead of status, which in practice was almost always a
+            // single reason ("obstruction"), so toggling any selection
+            // visibly changed nothing (Glen: "the pile status selections
+            // do nothing and the report generates the exact same map
+            // with one color").
             const refusalLayoutRows = reportLayoutRows();
             const refusalCellStatus = function(p) {
               if (p.skip) return { skip: true };
@@ -4705,7 +4705,7 @@ export default async function SolTrendApp() {
               { label: 'Redesign Required', color: REPORT_STATUS_COLORS.redesign },
             ].concat(refusalReportMethods.map(function(m) {
               return { label: m, color: remediationColorFor(m, project) };
-            })).concat([{ label: 'No refusal in range', color: '#e2e8f0' }]);
+            })).concat([{ label: 'No refusal', color: '#e2e8f0' }]);
 
             // Needs Attention: any large-shortfall refusal (48"+) that
             // hasn't since been resolved by a real follow-up inspection
@@ -4740,7 +4740,7 @@ export default async function SolTrendApp() {
               const reasonText = (topReason && topReason.value > 0) ? (', most often due to "' + topReason.label.replace(/_/g, ' ') + '" (' + topReason.value + ')') : '';
               const bigBucket = shortfallRows[shortfallRows.length - 1];
               const bigText = (bigBucket && bigBucket.value > 0) ? ('. ' + bigBucket.value + ' refusal' + (bigBucket.value === 1 ? '' : 's') + ' came in 48"+ short of target depth') : '';
-              return rangeRefusals.length + ' refusal' + (rangeRefusals.length === 1 ? '' : 's') + ' logged in this range, averaging ' + avgShortfallReport + '" short of target depth' + reasonText + bigText + '.';
+              return rangeRefusals.length + ' refusal' + (rangeRefusals.length === 1 ? '' : 's') + ', averaging ' + avgShortfallReport + '" short of target depth' + reasonText + bigText + '.';
             })();
             // Always included, no opt-in checkbox - same reasoning as QC's
             // qcPhotos above. Built straight from rangeRefusals (the
@@ -4814,20 +4814,20 @@ export default async function SolTrendApp() {
                 </div>
                 <div class="section">
                   <h2>Refusals by Reason</h2>
-                  \${reportBarList(reasonRows, 'No refusals in this range.')}
+                  \${reportBarList(reasonRows, 'No refusals match the current selections.')}
                 </div>
                 <div class="section">
                   <h2>Shortfall Severity</h2>
-                  \${reportBarList(shortfallRows, 'No refusals in this range.')}
+                  \${reportBarList(shortfallRows, 'No refusals match the current selections.')}
                 </div>
                 \${zoneRows.length > 0 ? \`
                 <div class="section">
                   <h2>Refusals by Zone</h2>
-                  \${reportBarList(zoneRows, 'No refusals in this range.')}
+                  \${reportBarList(zoneRows, 'No refusals match the current selections.')}
                 </div>
                 \` : ''}
                 <div class="section">
-                  <h2>Refusals in Range</h2>
+                  <h2>Refusals</h2>
                   <table>
                     <thead><tr><th>Pile ID</th><th>Reason</th><th>Target Depth</th><th>Achieved</th><th>Shortfall</th><th>Status</th><th>Resolution</th></tr></thead>
                     <tbody>
@@ -4835,15 +4835,15 @@ export default async function SolTrendApp() {
                         const statusLabel = r.status === 'resolved' ? 'Resolved' : r.status === 'redesign_required' ? 'Redesign Required' : 'Open';
                         return '<tr><td>' + r.pileId + '</td><td class="capitalize">' + r.reason + '</td><td>' + r.targetDepth + '"</td><td>' + (r.achievedDepth || 'N/A') + '"</td><td>' + (r.achievedDepth ? (r.targetDepth - r.achievedDepth) + '"' : '-') + '</td><td>' + statusLabel + '</td><td>' + (r.resolutionNotes || '-') + '</td></tr>';
                       }).join('')}
-                      \${rangeRefusals.length === 0 ? '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">No refusals in this range</td></tr>' : ''}
+                      \${rangeRefusals.length === 0 ? '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">No refusals match the current selections</td></tr>' : ''}
                     </tbody>
                   </table>
                   \${rangeRefusals.length > 25 ? '<p class="note">+ ' + (rangeRefusals.length - 25) + ' more not shown - see the Refusals CSV export for the full list.</p>' : ''}
                 </div>
                 <div class="section">
                   <h2>Photo Documentation</h2>
-                  <div class="photo-gallery">\${refusalPhotos.length > 0 ? refusalPhotos.map(function(p) { return '<div class="photo-item"><img src="' + p.url + '" alt="' + p.label + '" title="' + p.label + '"></div>'; }).join('') : '<div class="photo-item">No refusal photos in this range</div>'}</div>
-                  <p class="note">Photos attached to a refusal only, in the date range above - not inspection, production, or Gallery photos.</p>
+                  <div class="photo-gallery">\${refusalPhotos.length > 0 ? refusalPhotos.map(function(p) { return '<div class="photo-item"><img src="' + p.url + '" alt="' + p.label + '" title="' + p.label + '"></div>'; }).join('') : '<div class="photo-item">No refusal photos</div>'}</div>
+                  <p class="note">Photos attached to a refusal only - not inspection, production, or Gallery photos.</p>
                 </div>
                 <div class="footer">
                   <p>Generated by SolTrend Pro | \${new Date().toLocaleString()}</p>
