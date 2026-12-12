@@ -9289,6 +9289,17 @@ export default async function SolTrendApp() {
                     notes: dbRef.notes || '',
                     photos: dbRef.photos || [],
                     status: dbRef.status || 'open',
+                    // Missing from this shaping step until now - every
+                    // resolved-with-a-method refusal's color on the Pile
+                    // Map and its filtering in the Refusal Report both key
+                    // off remediationMethod, but this field was never
+                    // copied from the server response into the client's
+                    // local refusal entry. The server has always returned
+                    // it correctly (confirmed via the raw API response);
+                    // every resolved cell just rendered the gray fallback
+                    // because the client-side object this ran through
+                    // never carried the method it needed.
+                    remediationMethod: dbRef.remediationMethod || null,
                     resolutionNotes: dbRef.resolutionNotes || '',
                     resolvedBy: dbRef.resolvedBy?.name || null,
                     resolvedAt: dbRef.resolvedAt ? new Date(dbRef.resolvedAt).getTime() : null
