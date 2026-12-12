@@ -255,20 +255,37 @@ export async function POST(request: NextRequest) {
           // settings tab, which sends them explicitly alongside
           // pileLayoutMode. An ordinary project-details save never
           // includes them, so they're only written here when it does.
+          //
+          // totalTables/totalModules/latitude/longitude used to live in
+          // the base object below with `|| 0` / `?? null` fallbacks -
+          // which looks harmless but means ANY save of this project that
+          // doesn't carry these fields (saveRemediationMethods and
+          // setRemediationColor both send only { id, <the one field they
+          // own> }) silently zeroed/nulled them out, because `undefined ||
+          // 0` and `undefined ?? null` both produce a real, defined value
+          // that Prisma happily writes - unlike a field left genuinely
+          // undefined (name/location/client/etc. above), which Prisma
+          // just leaves alone. This is exactly how Glen's Hogan Solar
+          // Tables/Modules planned totals (and GPS pin) got reset to 0/
+          // null right after he'd set them: he clicked a remediation
+          // color swatch afterward, which re-saved the project with
+          // neither field in its payload. Same guarded-assignment
+          // treatment as totalPiles above fixes it - only ever written
+          // when a save actually includes it.
           const projectUpdateData: Record<string, unknown> = {
             name: data.name,
             location: data.location,
             client: data.client,
             projectManager: data.projectManager,
             dailyTarget: data.dailyTarget,
-            totalTables: data.totalTables || 0,
-            totalModules: data.totalModules || 0,
             rackingProfileId: data.rackingProfileId,
             status: data.status,
-            latitude: data.latitude ?? null,
-            longitude: data.longitude ?? null,
           }
           if (data.totalPiles !== undefined) projectUpdateData.totalPiles = data.totalPiles
+          if (data.totalTables !== undefined) projectUpdateData.totalTables = data.totalTables
+          if (data.totalModules !== undefined) projectUpdateData.totalModules = data.totalModules
+          if (data.latitude !== undefined) projectUpdateData.latitude = data.latitude ?? null
+          if (data.longitude !== undefined) projectUpdateData.longitude = data.longitude ?? null
           // Same "only touch it when this save actually sent it" guard as
           // totalPiles above - modulesProcured is nullable and most saves
           // of this form (applyStandardGridLayout, a plain rename, etc.)
