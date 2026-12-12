@@ -5293,6 +5293,17 @@ export default async function SolTrendApp() {
           }
 
           function showPileDetails(pileId) {
+            // A background refresh (loadProjectData, triggered by the
+            // visibilitychange listener below whenever the tab/app regains
+            // focus) clears state.inspections/state.refusals and rebuilds
+            // them from scratch across an awaited Promise.all. render()
+            // is suppressed for that whole window (renderSuppressCount),
+            // so the heat-cells stay visually frozen on the last good
+            // paint - but a tap landing in that window asked
+            // getInspectionStatus() a question against momentarily-empty
+            // arrays and got a confident, wrong "Not Started" back. Bail
+            // out instead of showing that.
+            if (renderSuppressCount > 0) { alert('Still refreshing data - try again in a moment.'); return; }
             const modal = document.getElementById('pileModal');
             const content = document.getElementById('pileModalContent');
             const status = getInspectionStatus(pileId);
@@ -5325,6 +5336,7 @@ export default async function SolTrendApp() {
           // has (inspection vs. refusal) from its current status, since
           // they're different tables/endpoints under the hood.
           async function deletePileRecord(pileId) {
+            if (renderSuppressCount > 0) { alert('Still refreshing data - try again in a moment.'); return; }
             const status = getInspectionStatus(pileId);
             if (status === 'notstarted') return;
             const isRefusal = status === 'refusal' || status === 'redesign' || status === 'resolved';
